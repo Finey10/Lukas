@@ -1,4 +1,5 @@
 import type {
+  CameraDeviceOption,
   CameraFacingMode,
   CameraStatus,
   CapturedImage,
@@ -9,6 +10,8 @@ interface CameraViewProps {
   status: CameraStatus;
   facingMode: CameraFacingMode;
   hasMultipleCameras: boolean;
+  availableCameras: CameraDeviceOption[];
+  selectedDeviceId: string;
   errorMessage: string | null;
   capturedImage: CapturedImage | null;
   isCapturing: boolean;
@@ -18,6 +21,7 @@ interface CameraViewProps {
   onStartCamera: () => void;
   onStopCamera: () => void;
   onSwitchCamera: () => void;
+  onSelectCamera: (deviceId: string) => void;
   onCaptureImage: () => void;
   onRetakeImage: () => void;
 }
@@ -32,6 +36,8 @@ export function CameraView({
   status,
   facingMode,
   hasMultipleCameras,
+  availableCameras,
+  selectedDeviceId,
   errorMessage,
   capturedImage,
   isCapturing,
@@ -41,6 +47,7 @@ export function CameraView({
   onStartCamera,
   onStopCamera,
   onSwitchCamera,
+  onSelectCamera,
   onCaptureImage,
   onRetakeImage,
 }: CameraViewProps) {
@@ -128,6 +135,31 @@ export function CameraView({
           )}
         </div>
       </div>
+
+      {/* Camera Source Selector (allows picking Iriun Webcam or phone/USB cameras directly) */}
+      {availableCameras.length > 0 && (
+        <div className="flex flex-col gap-1.5 rounded-2xl border border-cyan-500/25 bg-[#0B142B] px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+          <label
+            htmlFor="lukas-camera-select"
+            className="shrink-0 text-xs font-semibold uppercase tracking-wider text-cyan-300"
+          >
+            Camera Source
+          </label>
+          <select
+            id="lukas-camera-select"
+            value={selectedDeviceId}
+            onChange={(e) => onSelectCamera(e.target.value)}
+            disabled={isInitializing || isLoading}
+            className="min-h-[44px] w-full rounded-xl border border-cyan-500/35 bg-[#050A18] px-3 py-2 text-sm text-white focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-cyan-300 disabled:opacity-60"
+          >
+            {availableCameras.map((cam, index) => (
+              <option key={`${cam.deviceId}-${index}`} value={cam.deviceId}>
+                {cam.label}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
 
       {/* Viewport Box */}
       <div

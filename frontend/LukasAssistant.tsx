@@ -400,6 +400,7 @@ export default function HomePage() {
 
   const isLoading = panelState === "loading";
   const isListening = speechInput.status === "listening";
+  const isTranscribing = speechInput.isTranscribing;
   const isCameraReady = camera.status === "ready";
   const speechInputActionError =
     speechInput.status === "denied" || speechInput.status === "error"
@@ -409,7 +410,7 @@ export default function HomePage() {
   const effectiveError = errorMessage ?? speechOutput.speechError;
   const interactionStage: VoiceInteractionStage = isListening
     ? "listening"
-    : isLoading
+    : isLoading || isTranscribing
     ? "thinking"
     : speechOutput.isSpeaking
     ? "speaking"
@@ -447,6 +448,8 @@ export default function HomePage() {
               status={camera.status}
               facingMode={camera.facingMode}
               hasMultipleCameras={camera.hasMultipleCameras}
+              availableCameras={camera.availableCameras}
+              selectedDeviceId={camera.selectedDeviceId}
               errorMessage={camera.errorMessage}
               capturedImage={camera.capturedImage}
               isCapturing={camera.isCapturing}
@@ -460,6 +463,10 @@ export default function HomePage() {
               onStartCamera={() => void handleStartCamera()}
               onStopCamera={handleStopCamera}
               onSwitchCamera={() => void camera.switchCamera()}
+              onSelectCamera={(deviceId) => {
+                announce("Switching camera source.", "polite");
+                void camera.selectCamera(deviceId);
+              }}
               onCaptureImage={() => void handleCaptureImage()}
               onRetakeImage={() => void handleRetakeImage()}
             />
@@ -491,6 +498,7 @@ export default function HomePage() {
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <VoiceButton
                   isListening={isListening}
+                  isTranscribing={isTranscribing}
                   isThinking={isLoading && loadingMode === "ask"}
                   isUnsupported={!speechInput.isSupported}
                   disabled={isLoading}

@@ -4,10 +4,21 @@ export type LukasMode = "scan" | "ask" | "read_text";
 
 export type ObjectPosition = "left" | "center" | "right" | "unknown";
 
+export type DetectionSource = "yolo" | "groq-fallback";
+
 export interface DetectedObject {
   name: string;
   position: ObjectPosition;
+  confidence: number;
+  source: DetectionSource;
 }
+
+export interface YoloDetection extends DetectedObject {
+  source: "yolo";
+  bbox: [number, number, number, number];
+}
+
+export type YoloStatus = "loading" | "ready" | "error";
 
 export interface AnalyzeApiSuccessResponse {
   summary: string;
@@ -66,6 +77,11 @@ export interface VoiceOption {
 }
 
 export type CameraFacingMode = "environment" | "user";
+
+export interface CameraDeviceOption {
+  deviceId: string;
+  label: string;
+}
 
 export type TextScaleOption = "normal" | "large" | "xl";
 

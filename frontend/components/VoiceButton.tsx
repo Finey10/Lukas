@@ -1,5 +1,6 @@
 interface VoiceButtonProps {
   isListening: boolean;
+  isTranscribing?: boolean;
   isThinking?: boolean;
   isUnsupported?: boolean;
   disabled?: boolean;
@@ -10,6 +11,7 @@ interface VoiceButtonProps {
 
 export function VoiceButton({
   isListening,
+  isTranscribing = false,
   isThinking = false,
   isUnsupported = false,
   disabled = false,
@@ -21,9 +23,9 @@ export function VoiceButton({
     <button
       type="button"
       onClick={onClick}
-      disabled={disabled || isThinking}
+      disabled={disabled || isThinking || isTranscribing}
       aria-pressed={isListening}
-      aria-busy={isThinking}
+      aria-busy={isThinking || isTranscribing}
       className={`flex min-h-[72px] w-full items-center gap-3.5 rounded-2xl border-2 px-4 py-3.5 text-left transition active:scale-[0.99] disabled:cursor-not-allowed disabled:border-slate-700 disabled:bg-slate-800/70 disabled:text-slate-400 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-cyan-300 ${
         isListening
           ? "border-cyan-300 bg-cyan-500/25 text-white shadow-[0_0_24px_rgba(34,211,238,0.28)]"
@@ -60,6 +62,8 @@ export function VoiceButton({
         <span className="block text-base font-bold leading-tight">
           {isListening
             ? "Listening… Tap to Stop"
+            : isTranscribing
+            ? "Transcribing Speech…"
             : isThinking
             ? "Thinking…"
             : isUnsupported
@@ -69,6 +73,8 @@ export function VoiceButton({
         <span className="mt-1 block text-xs font-medium leading-snug text-slate-300">
           {isListening
             ? interimTranscript || "Speak your question clearly now"
+            : isTranscribing
+            ? "Converting speech to text"
             : isUnsupported
             ? "Type your question in the box below"
             : "Tap to speak, then review or edit"}

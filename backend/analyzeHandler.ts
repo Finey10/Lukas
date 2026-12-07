@@ -5,6 +5,8 @@ import type {
   AnalyzeApiErrorCode,
   AnalyzeApiErrorResponse,
   AnalyzeApiSuccessResponse,
+  DetectedObject,
+  ObjectPosition,
 } from "@backend/types";
 
 export const runtime = "nodejs";
@@ -23,9 +25,24 @@ const VALID_INTENTS = new Set<AnalysisIntent>([
   "ASK_LUKAS",
 ]);
 
+const VALID_POSITIONS = new Set<ObjectPosition>([
+  "left",
+  "center",
+  "right",
+  "unknown",
+]);
+
 // Limit decoded image payload to 4 MB (~5.33 MB base64)
 const MAX_DECODED_IMAGE_BYTES = 4 * 1024 * 1024;
 const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/;
+
+function getServerConfidenceThreshold(): number {
+  const parsed = Number(process.env.YOLO_CONFIDENCE_THRESHOLD);
+  if (Number.isFinite(parsed) && parsed > 0 && parsed < 1) {
+    return parsed;
+  }
+  return 0.45;
+}
 
 function errorResponse(
   error: string,
@@ -125,6 +142,42 @@ function normalizeAndValidateImage(
   };
 }
 
+function validateYoloDetections(rawDetections: unknown): DetectedObject[] {
+  if (!Array.isArray(rawDetections)) return [];
+  const minConfidence = getServerConfidenceThreshold();
+  const validated: DetectedObject[] = [];
+
+  for (const entry of rawDetections.slice(0, 25)) {
+    if (!entry || typeof entry !== "object") continue;
+    const rec = entry as Record<string, unknown>;
+    const name = typeof rec.name === "string" ? rec.name.trim() : "";
+    const confidence =
+      typeof rec.confidence === "number" && Number.isFinite(rec.confidence)
+        ? rec.confidence
+        : -1;
+    const rawPos =
+      typeof rec.position === "string"
+        ? rec.position.trim().toLowerCase()
+        : "unknown";
+    const position: ObjectPosition = VALID_POSITIONS.has(
+      rawPos as ObjectPosition
+    )
+      ? (rawPos as ObjectPosition)
+      : "unknown";
+
+    if (!name || confidence < minConfidence || confidence > 1) continue;
+
+    validated.push({
+      name,
+      position,
+      confidence: Number(confidence.toFixed(3)),
+      source: "yolo",
+    });
+  }
+
+  return validated;
+}
+
 export async function POST(request: Request) {
   let body: unknown;
   try {
@@ -183,11 +236,18 @@ export async function POST(request: Request) {
     return errorResponse(imageCheck.error, imageCheck.code, imageCheck.status);
   }
 
+  const yoloUsed = record.yoloUsed === true;
+  const yoloDetections = yoloUsed
+    ? validateYoloDetections(record.detections)
+    : [];
+
   try {
     const result = await analyzeImageWithGroq({
       imageDataUrl: imageCheck.dataUrl,
       intent,
       question,
+      yoloUsed,
+      yoloDetections,
     });
 
     return NextResponse.json<AnalyzeApiSuccessResponse>(result, { status: 200 });

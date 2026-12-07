@@ -71,13 +71,18 @@ export function useSpeechSynthesis(): UseSpeechSynthesisResult {
 
     const syncVoices = () => {
       const raw = sortVoices(window.speechSynthesis.getVoices());
-      const mapped: VoiceOption[] = raw.map((v) => ({
-        voiceURI: v.voiceURI,
-        name: v.name,
-        lang: v.lang,
-        localService: v.localService,
-      }));
-      setVoices(mapped);
+      const uniqueMap = new Map<string, VoiceOption>();
+      for (const v of raw) {
+        if (!uniqueMap.has(v.voiceURI)) {
+          uniqueMap.set(v.voiceURI, {
+            voiceURI: v.voiceURI,
+            name: v.name,
+            lang: v.lang,
+            localService: v.localService,
+          });
+        }
+      }
+      setVoices(Array.from(uniqueMap.values()));
 
       setSelectedVoiceURI((prev) => {
         if (prev && raw.some((v) => v.voiceURI === prev)) {

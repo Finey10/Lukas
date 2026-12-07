@@ -127,8 +127,8 @@ export function AccessibilityControls({
               {voices.length === 0 ? (
                 <option value="">Default Browser Voice</option>
               ) : (
-                voices.map((voice) => (
-                  <option key={voice.voiceURI} value={voice.voiceURI}>
+                voices.map((voice, index) => (
+                  <option key={`${voice.voiceURI}-${index}`} value={voice.voiceURI}>
                     {voice.name} ({voice.lang})
                   </option>
                 ))

@@ -6,7 +6,11 @@ import Groq, {
   PermissionDeniedError,
   RateLimitError,
 } from "groq-sdk";
-import { buildIntentInstruction, LUKAS_SYSTEM_PROMPT } from "@ai/prompts";
+import {
+  buildIntentInstruction,
+  LUKAS_HYBRID_SYSTEM_PROMPT,
+  LUKAS_SYSTEM_PROMPT,
+} from "@ai/prompts";
 import type {
   AnalysisIntent,
   AnalyzeApiErrorCode,
@@ -51,7 +55,7 @@ function normalizeObjectPosition(value: unknown): ObjectPosition {
   return "unknown";
 }
 
-function normalizeDetectedObjects(raw: unknown): DetectedObject[] {
+function normalizeFallbackObjects(raw: unknown): DetectedObject[] {
   if (!Array.isArray(raw)) return [];
   const objects: DetectedObject[] = [];
 
@@ -64,6 +68,8 @@ function normalizeDetectedObjects(raw: unknown): DetectedObject[] {
     objects.push({
       name,
       position: normalizeObjectPosition(record.position),
+      confidence: 0,
+      source: "groq-fallback",
     });
   }
 
@@ -78,7 +84,10 @@ function normalizeDetectedText(raw: unknown): string[] {
     .filter((entry) => entry.length > 0);
 }
 
-function parseGroqStructuredResponse(rawContent: string): AnalyzeApiSuccessResponse {
+function parseGroqStructuredResponse(
+  rawContent: string,
+  yoloContext?: { yoloUsed: boolean; detections: DetectedObject[] }
+): AnalyzeApiSuccessResponse {
   const cleaned = stripJsonCodeFences(rawContent);
 
   let parsed: unknown;
@@ -119,9 +128,14 @@ function parseGroqStructuredResponse(rawContent: string): AnalyzeApiSuccessRespo
       ? record.caution.trim()
       : null;
 
+  // Anti-hallucination rule: when YOLO ran, objects MUST come strictly from YOLO detections
+  const objects: DetectedObject[] = yoloContext?.yoloUsed
+    ? yoloContext.detections
+    : normalizeFallbackObjects(record.objects);
+
   return {
     summary: summary || answer,
-    objects: normalizeDetectedObjects(record.objects),
+    objects,
     detectedText: normalizeDetectedText(record.detectedText),
     answer: answer || summary,
     caution,
@@ -132,6 +146,8 @@ export async function analyzeImageWithGroq(params: {
   imageDataUrl: string;
   intent: AnalysisIntent;
   question?: string;
+  yoloUsed?: boolean;
+  yoloDetections?: DetectedObject[];
 }): Promise<AnalyzeApiSuccessResponse> {
   const apiKey = process.env.GROQ_API_KEY?.trim();
   if (!apiKey || apiKey === "your_groq_api_key") {
@@ -157,21 +173,31 @@ export async function analyzeImageWithGroq(params: {
     maxRetries: 1,
   });
 
+  const yoloContext = {
+    yoloUsed: Boolean(params.yoloUsed),
+    detections: params.yoloDetections ?? [],
+  };
+
+  const systemPrompt = yoloContext.yoloUsed
+    ? LUKAS_HYBRID_SYSTEM_PROMPT
+    : LUKAS_SYSTEM_PROMPT;
+
   const userInstruction = buildIntentInstruction(
     params.intent,
-    params.question
+    params.question,
+    yoloContext
   );
 
   try {
     const completion = await client.chat.completions.create({
       model,
-      temperature: params.intent === "READ_TEXT" ? 0.1 : 0.25,
+      temperature: params.intent === "READ_TEXT" ? 0.1 : 0.2,
       max_completion_tokens: 550,
       response_format: { type: "json_object" },
       messages: [
         {
           role: "system",
-          content: LUKAS_SYSTEM_PROMPT,
+          content: systemPrompt,
         },
         {
           role: "user",
@@ -200,7 +226,7 @@ export async function analyzeImageWithGroq(params: {
       );
     }
 
-    return parseGroqStructuredResponse(content);
+    return parseGroqStructuredResponse(content, yoloContext);
   } catch (error) {
     if (error instanceof GroqServiceError) {
       throw error;
@@ -271,6 +297,88 @@ export async function analyzeImageWithGroq(params: {
       "An unexpected error occurred while contacting Groq Vision AI.",
       "GROQ_API_ERROR",
       500
+    );
+  }
+}
+
+export async function transcribeAudioWithGroq(
+  audioFile: File
+): Promise<{ text: string }> {
+  const apiKey = process.env.GROQ_API_KEY?.trim();
+  if (!apiKey || apiKey === "your_groq_api_key") {
+    throw new GroqServiceError(
+      "Server configuration error: GROQ_API_KEY is missing or not configured.",
+      "MISSING_API_KEY",
+      503
+    );
+  }
+
+  const whisperModel = process.env.GROQ_WHISPER_MODEL?.trim();
+  if (!whisperModel) {
+    throw new GroqServiceError(
+      "Server configuration error: GROQ_WHISPER_MODEL is not configured.",
+      "MISSING_MODEL",
+      503
+    );
+  }
+
+  const client = new Groq({
+    apiKey,
+    timeout: GROQ_TIMEOUT_MS,
+    maxRetries: 1,
+  });
+
+  try {
+    const transcription = await client.audio.transcriptions.create({
+      model: whisperModel,
+      file: audioFile,
+      language: "en",
+      response_format: "json",
+    });
+
+    const text = transcription.text?.trim() ?? "";
+    if (!text) {
+      throw new GroqServiceError(
+        "No clear speech was detected in the recording. Please try again or type your question.",
+        "INVALID_AI_RESPONSE",
+        422
+      );
+    }
+
+    return { text };
+  } catch (error) {
+    if (error instanceof GroqServiceError) {
+      throw error;
+    }
+    if (error instanceof RateLimitError) {
+      throw new GroqServiceError(
+        "Speech transcription rate limit reached. Please wait a moment and try again.",
+        "RATE_LIMIT_EXCEEDED",
+        429
+      );
+    }
+    if (error instanceof APIConnectionTimeoutError) {
+      throw new GroqServiceError(
+        "Speech transcription timed out. Please try again.",
+        "NETWORK_TIMEOUT",
+        504
+      );
+    }
+    if (
+      error instanceof AuthenticationError ||
+      error instanceof PermissionDeniedError
+    ) {
+      throw new GroqServiceError(
+        "Groq API authentication failed. Please verify the server API key.",
+        "GROQ_API_ERROR",
+        502
+      );
+    }
+
+    throw new GroqServiceError(
+      "Unable to transcribe speech right now. Please try again or type your question.",
+      "GROQ_API_ERROR",
+      502
     );
   }
 }

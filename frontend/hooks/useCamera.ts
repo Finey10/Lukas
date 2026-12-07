@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
+  CameraDeviceOption,
   CameraFacingMode,
   CameraStatus,
   CapturedImage,
@@ -12,10 +13,13 @@ interface UseCameraResult {
   status: CameraStatus;
   facingMode: CameraFacingMode;
   hasMultipleCameras: boolean;
+  availableCameras: CameraDeviceOption[];
+  selectedDeviceId: string;
   errorMessage: string | null;
   capturedImage: CapturedImage | null;
   isCapturing: boolean;
   startCamera: (overrideFacing?: CameraFacingMode) => Promise<void>;
+  selectCamera: (deviceId: string) => Promise<void>;
   stopCamera: () => void;
   switchCamera: () => Promise<void>;
   captureImage: () => Promise<CapturedImage | null>;
@@ -48,7 +52,7 @@ function mapCameraError(err: unknown): {
     return {
       status: "unavailable",
       message:
-        "No usable camera was found on this device. Connect a camera and try again.",
+        "No usable camera was found on this device. Connect a camera (or start Iriun Webcam) and try again.",
     };
   }
 
@@ -83,7 +87,10 @@ export function useCamera(): UseCameraResult {
 
   const [status, setStatus] = useState<CameraStatus>("initializing");
   const [facingMode, setFacingMode] = useState<CameraFacingMode>("environment");
-  const [hasMultipleCameras, setHasMultipleCameras] = useState(false);
+  const [availableCameras, setAvailableCameras] = useState<CameraDeviceOption[]>(
+    []
+  );
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string>("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [capturedImage, setCapturedImage] = useState<CapturedImage | null>(
     null
@@ -115,7 +122,7 @@ export function useCamera(): UseCameraResult {
 
   const acquireCamera = useCallback(
     async (
-      targetFacing: CameraFacingMode,
+      options: { facing?: CameraFacingMode; deviceId?: string },
       isCancelled?: () => boolean
     ): Promise<void> => {
       await Promise.resolve();
@@ -141,13 +148,22 @@ export function useCamera(): UseCameraResult {
         return;
       }
 
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: {
+      const targetFacing = options.facing ?? "environment";
+      const videoConstraints: MediaTrackConstraints = options.deviceId
+        ? {
+            deviceId: { exact: options.deviceId },
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+          }
+        : {
             facingMode: { ideal: targetFacing },
             width: { ideal: 1280 },
             height: { ideal: 720 },
-          },
+          };
+
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: videoConstraints,
           audio: false,
         });
 
@@ -164,7 +180,17 @@ export function useCamera(): UseCameraResult {
           });
         }
 
-        setFacingMode(targetFacing);
+        const activeTrack = stream.getVideoTracks()[0];
+        const activeDeviceId = activeTrack?.getSettings()?.deviceId ?? "";
+        if (activeDeviceId) {
+          setSelectedDeviceId(activeDeviceId);
+        } else if (options.deviceId) {
+          setSelectedDeviceId(options.deviceId);
+        }
+
+        if (options.facing) {
+          setFacingMode(options.facing);
+        }
         setStatus("ready");
         setErrorMessage(null);
 
@@ -173,9 +199,14 @@ export function useCamera(): UseCameraResult {
             const devices = await navigator.mediaDevices.enumerateDevices();
             if (!isCancelled?.()) {
               const videoInputs = devices.filter(
-                (d) => d.kind === "videoinput"
+                (d) => d.kind === "videoinput" && d.deviceId
               );
-              setHasMultipleCameras(videoInputs.length > 1);
+              setAvailableCameras(
+                videoInputs.map((d, index) => ({
+                  deviceId: d.deviceId,
+                  label: d.label.trim() || `Camera ${index + 1}`,
+                }))
+              );
             }
           }
         } catch {
@@ -194,13 +225,32 @@ export function useCamera(): UseCameraResult {
 
   const startCamera = useCallback(
     async (overrideFacing?: CameraFacingMode) => {
-      const targetFacing = overrideFacing ?? facingMode;
       setStatus("initializing");
       setErrorMessage(null);
       stopTracks();
-      await acquireCamera(targetFacing);
+      if (overrideFacing) {
+        await acquireCamera({ facing: overrideFacing });
+      } else if (selectedDeviceId) {
+        await acquireCamera({ deviceId: selectedDeviceId });
+      } else {
+        await acquireCamera({ facing: facingMode });
+      }
     },
-    [acquireCamera, facingMode, stopTracks]
+    [acquireCamera, facingMode, selectedDeviceId, stopTracks]
+  );
+
+  const selectCamera = useCallback(
+    async (deviceId: string) => {
+      if (!deviceId) return;
+      revokePreviewUrl();
+      setCapturedImage(null);
+      setSelectedDeviceId(deviceId);
+      setStatus("initializing");
+      setErrorMessage(null);
+      stopTracks();
+      await acquireCamera({ deviceId });
+    },
+    [acquireCamera, revokePreviewUrl, stopTracks]
   );
 
   const switchCamera = useCallback(async () => {
@@ -208,8 +258,12 @@ export function useCamera(): UseCameraResult {
       facingMode === "environment" ? "user" : "environment";
     revokePreviewUrl();
     setCapturedImage(null);
-    await startCamera(nextFacing);
-  }, [facingMode, revokePreviewUrl, startCamera]);
+    setSelectedDeviceId("");
+    setStatus("initializing");
+    setErrorMessage(null);
+    stopTracks();
+    await acquireCamera({ facing: nextFacing });
+  }, [acquireCamera, facingMode, revokePreviewUrl, stopTracks]);
 
   const captureImage = useCallback(async (): Promise<CapturedImage | null> => {
     const video = videoRef.current;
@@ -276,7 +330,7 @@ export function useCamera(): UseCameraResult {
   useEffect(() => {
     let cancelled = false;
     const timerId = window.setTimeout(() => {
-      void acquireCamera("environment", () => cancelled);
+      void acquireCamera({ facing: "environment" }, () => cancelled);
     }, 0);
 
     return () => {
@@ -291,11 +345,14 @@ export function useCamera(): UseCameraResult {
     videoRef,
     status,
     facingMode,
-    hasMultipleCameras,
+    hasMultipleCameras: availableCameras.length > 1,
+    availableCameras,
+    selectedDeviceId,
     errorMessage,
     capturedImage,
     isCapturing,
     startCamera,
+    selectCamera,
     stopCamera,
     switchCamera,
     captureImage,
