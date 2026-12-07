@@ -1,12 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { CameraFacingMode, CameraStatus } from "@/types/lukas";
-
-export interface CapturedFrame {
-  imageBase64: string;
-  mimeType: "image/jpeg";
-}
+import type {
+  CameraFacingMode,
+  CameraStatus,
+  CapturedImage,
+} from "@/types/lukas";
 
 interface UseCameraResult {
   videoRef: React.RefObject<HTMLVideoElement | null>;
@@ -14,13 +13,17 @@ interface UseCameraResult {
   facingMode: CameraFacingMode;
   hasMultipleCameras: boolean;
   errorMessage: string | null;
+  capturedImage: CapturedImage | null;
+  isCapturing: boolean;
   startCamera: (overrideFacing?: CameraFacingMode) => Promise<void>;
+  stopCamera: () => void;
   switchCamera: () => Promise<void>;
-  captureFrame: () => CapturedFrame | null;
+  captureImage: () => Promise<CapturedImage | null>;
+  retakeImage: () => Promise<void>;
 }
 
 const MAX_CAPTURE_WIDTH = 1024;
-const JPEG_QUALITY = 0.82;
+const JPEG_QUALITY = 0.78;
 
 function mapCameraError(err: unknown): {
   status: CameraStatus;
@@ -33,7 +36,7 @@ function mapCameraError(err: unknown): {
     return {
       status: "denied",
       message:
-        "Camera permission was denied. Please allow camera access in your browser settings and select Retry Camera.",
+        "Camera permission was denied. Please allow camera access in your browser settings and select Start Camera.",
     };
   }
 
@@ -63,17 +66,38 @@ function mapCameraError(err: unknown): {
   };
 }
 
+function canvasToJpegBlob(
+  canvas: HTMLCanvasElement,
+  quality: number
+): Promise<Blob | null> {
+  return new Promise((resolve) => {
+    canvas.toBlob((blob) => resolve(blob), "image/jpeg", quality);
+  });
+}
+
 export function useCamera(): UseCameraResult {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const previewUrlRef = useRef<string | null>(null);
 
   const [status, setStatus] = useState<CameraStatus>("initializing");
   const [facingMode, setFacingMode] = useState<CameraFacingMode>("environment");
   const [hasMultipleCameras, setHasMultipleCameras] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [capturedImage, setCapturedImage] = useState<CapturedImage | null>(
+    null
+  );
+  const [isCapturing, setIsCapturing] = useState(false);
 
-  const stopStream = useCallback(() => {
+  const revokePreviewUrl = useCallback(() => {
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current);
+      previewUrlRef.current = null;
+    }
+  }, []);
+
+  const stopTracks = useCallback(() => {
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
@@ -82,6 +106,12 @@ export function useCamera(): UseCameraResult {
       videoRef.current.srcObject = null;
     }
   }, []);
+
+  const stopCamera = useCallback(() => {
+    stopTracks();
+    setStatus("stopped");
+    setErrorMessage(null);
+  }, [stopTracks]);
 
   const acquireCamera = useCallback(
     async (
@@ -94,7 +124,7 @@ export function useCamera(): UseCameraResult {
       if (typeof window === "undefined") return;
 
       if (!window.isSecureContext) {
-        stopStream();
+        stopTracks();
         setStatus("unavailable");
         setErrorMessage(
           "Camera access requires a secure HTTPS connection or localhost."
@@ -103,7 +133,7 @@ export function useCamera(): UseCameraResult {
       }
 
       if (!navigator.mediaDevices?.getUserMedia) {
-        stopStream();
+        stopTracks();
         setStatus("unavailable");
         setErrorMessage(
           "This browser does not support camera access via MediaDevices."
@@ -130,7 +160,7 @@ export function useCamera(): UseCameraResult {
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
           await videoRef.current.play().catch(() => {
-            // Autoplay may resolve asynchronously once metadata arrives
+            // Autoplay may settle once video metadata loads
           });
         }
 
@@ -149,17 +179,17 @@ export function useCamera(): UseCameraResult {
             }
           }
         } catch {
-          // Ignore enumeration failures; camera switching remains optional
+          // Device enumeration is optional
         }
       } catch (err) {
         if (isCancelled?.()) return;
-        stopStream();
+        stopTracks();
         const mapped = mapCameraError(err);
         setStatus(mapped.status);
         setErrorMessage(mapped.message);
       }
     },
-    [stopStream]
+    [stopTracks]
   );
 
   const startCamera = useCallback(
@@ -167,19 +197,21 @@ export function useCamera(): UseCameraResult {
       const targetFacing = overrideFacing ?? facingMode;
       setStatus("initializing");
       setErrorMessage(null);
-      stopStream();
+      stopTracks();
       await acquireCamera(targetFacing);
     },
-    [acquireCamera, facingMode, stopStream]
+    [acquireCamera, facingMode, stopTracks]
   );
 
   const switchCamera = useCallback(async () => {
     const nextFacing: CameraFacingMode =
       facingMode === "environment" ? "user" : "environment";
+    revokePreviewUrl();
+    setCapturedImage(null);
     await startCamera(nextFacing);
-  }, [facingMode, startCamera]);
+  }, [facingMode, revokePreviewUrl, startCamera]);
 
-  const captureFrame = useCallback((): CapturedFrame | null => {
+  const captureImage = useCallback(async (): Promise<CapturedImage | null> => {
     const video = videoRef.current;
     if (
       !video ||
@@ -191,31 +223,55 @@ export function useCamera(): UseCameraResult {
       return null;
     }
 
-    if (!canvasRef.current) {
-      canvasRef.current = document.createElement("canvas");
+    setIsCapturing(true);
+    try {
+      if (!canvasRef.current) {
+        canvasRef.current = document.createElement("canvas");
+      }
+
+      const canvas = canvasRef.current;
+      const scale = Math.min(1, MAX_CAPTURE_WIDTH / video.videoWidth);
+      const width = Math.max(1, Math.round(video.videoWidth * scale));
+      const height = Math.max(1, Math.round(video.videoHeight * scale));
+
+      canvas.width = width;
+      canvas.height = height;
+
+      const context = canvas.getContext("2d");
+      if (!context) return null;
+
+      context.drawImage(video, 0, 0, width, height);
+      const blob = await canvasToJpegBlob(canvas, JPEG_QUALITY);
+      if (!blob) return null;
+
+      revokePreviewUrl();
+      const previewUrl = URL.createObjectURL(blob);
+      previewUrlRef.current = previewUrl;
+
+      const captured: CapturedImage = {
+        blob,
+        previewUrl,
+        mimeType: "image/jpeg",
+        width,
+        height,
+        sizeBytes: blob.size,
+        capturedAt: new Date().toISOString(),
+      };
+
+      setCapturedImage(captured);
+      return captured;
+    } finally {
+      setIsCapturing(false);
     }
+  }, [revokePreviewUrl, status]);
 
-    const canvas = canvasRef.current;
-    const scale = Math.min(1, MAX_CAPTURE_WIDTH / video.videoWidth);
-    const width = Math.max(1, Math.round(video.videoWidth * scale));
-    const height = Math.max(1, Math.round(video.videoHeight * scale));
-
-    canvas.width = width;
-    canvas.height = height;
-
-    const context = canvas.getContext("2d");
-    if (!context) return null;
-
-    context.drawImage(video, 0, 0, width, height);
-    const dataUrl = canvas.toDataURL("image/jpeg", JPEG_QUALITY);
-    const commaIndex = dataUrl.indexOf(",");
-    if (commaIndex === -1) return null;
-
-    return {
-      imageBase64: dataUrl.slice(commaIndex + 1),
-      mimeType: "image/jpeg",
-    };
-  }, [status]);
+  const retakeImage = useCallback(async () => {
+    revokePreviewUrl();
+    setCapturedImage(null);
+    if (status !== "ready") {
+      await startCamera();
+    }
+  }, [revokePreviewUrl, startCamera, status]);
 
   useEffect(() => {
     let cancelled = false;
@@ -226,9 +282,10 @@ export function useCamera(): UseCameraResult {
     return () => {
       cancelled = true;
       window.clearTimeout(timerId);
-      stopStream();
+      stopTracks();
+      revokePreviewUrl();
     };
-  }, [acquireCamera, stopStream]);
+  }, [acquireCamera, revokePreviewUrl, stopTracks]);
 
   return {
     videoRef,
@@ -236,8 +293,12 @@ export function useCamera(): UseCameraResult {
     facingMode,
     hasMultipleCameras,
     errorMessage,
+    capturedImage,
+    isCapturing,
     startCamera,
+    stopCamera,
     switchCamera,
-    captureFrame,
+    captureImage,
+    retakeImage,
   };
 }

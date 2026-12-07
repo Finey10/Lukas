@@ -1,27 +1,128 @@
 import { NextResponse } from "next/server";
-import {
-  analyzeSceneWithGemini,
-  GeminiConfigError,
-  GeminiUpstreamError,
-} from "@/lib/gemini";
-import { validateImagePayload } from "@/lib/imageValidation";
+import { analyzeImageWithGroq, GroqServiceError } from "@/lib/groq";
 import type {
-  AnalyzeErrorResponse,
-  AnalyzeSuccessResponse,
-  LukasMode,
+  AnalysisIntent,
+  AnalyzeApiErrorCode,
+  AnalyzeApiErrorResponse,
+  AnalyzeApiSuccessResponse,
 } from "@/types/lukas";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const VALID_MODES = new Set<LukasMode>(["scan", "ask", "read_text"]);
+const ALLOWED_MIME_TYPES = new Set([
+  "image/jpeg",
+  "image/jpg",
+  "image/png",
+  "image/webp",
+]);
 
-function jsonError(
+const VALID_INTENTS = new Set<AnalysisIntent>([
+  "SCAN_SURROUNDINGS",
+  "READ_TEXT",
+  "ASK_LUKAS",
+]);
+
+// Limit decoded image payload to 4 MB (~5.33 MB base64)
+const MAX_DECODED_IMAGE_BYTES = 4 * 1024 * 1024;
+const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/;
+
+function errorResponse(
   error: string,
-  code: AnalyzeErrorResponse["code"],
+  code: AnalyzeApiErrorCode,
   status: number
 ) {
-  return NextResponse.json<AnalyzeErrorResponse>({ error, code }, { status });
+  return NextResponse.json<AnalyzeApiErrorResponse>(
+    { error, code },
+    { status }
+  );
+}
+
+function normalizeAndValidateImage(
+  rawImage: unknown,
+  rawMimeType?: unknown
+):
+  | { ok: true; dataUrl: string }
+  | { ok: false; error: string; code: AnalyzeApiErrorCode; status: number } {
+  if (typeof rawImage !== "string" || rawImage.trim().length === 0) {
+    return {
+      ok: false,
+      error: "A captured image is required.",
+      code: "INVALID_IMAGE",
+      status: 400,
+    };
+  }
+
+  const trimmed = rawImage.trim();
+  let mimeType: string;
+  let base64Body: string;
+
+  if (trimmed.startsWith("data:")) {
+    const match = /^data:([^;]+);base64,(.+)$/s.exec(trimmed);
+    if (!match) {
+      return {
+        ok: false,
+        error: "Invalid image data URL format.",
+        code: "INVALID_IMAGE",
+        status: 400,
+      };
+    }
+    mimeType = match[1].trim().toLowerCase();
+    base64Body = match[2].replace(/\s+/g, "");
+  } else {
+    mimeType =
+      typeof rawMimeType === "string"
+        ? rawMimeType.trim().toLowerCase()
+        : "image/jpeg";
+    base64Body = trimmed.replace(/\s+/g, "");
+  }
+
+  if (mimeType === "image/jpg") {
+    mimeType = "image/jpeg";
+  }
+
+  if (!ALLOWED_MIME_TYPES.has(mimeType)) {
+    return {
+      ok: false,
+      error: "Unsupported image format. Please use JPEG, PNG, or WebP.",
+      code: "INVALID_IMAGE",
+      status: 400,
+    };
+  }
+
+  if (
+    base64Body.length < 32 ||
+    base64Body.length % 4 !== 0 ||
+    !BASE64_PATTERN.test(base64Body)
+  ) {
+    return {
+      ok: false,
+      error: "Captured image payload is not valid base64 data.",
+      code: "INVALID_IMAGE",
+      status: 400,
+    };
+  }
+
+  const padding = base64Body.endsWith("==")
+    ? 2
+    : base64Body.endsWith("=")
+    ? 1
+    : 0;
+  const decodedBytes = Math.floor((base64Body.length * 3) / 4) - padding;
+
+  if (decodedBytes <= 0 || decodedBytes > MAX_DECODED_IMAGE_BYTES) {
+    return {
+      ok: false,
+      error: "Captured image exceeds the 4 MB size limit. Please capture a smaller frame.",
+      code: "IMAGE_TOO_LARGE",
+      status: 413,
+    };
+  }
+
+  return {
+    ok: true,
+    dataUrl: `data:${mimeType};base64,${base64Body}`,
+  };
 }
 
 export async function POST(request: Request) {
@@ -29,92 +130,75 @@ export async function POST(request: Request) {
   try {
     body = await request.json();
   } catch {
-    return jsonError(
+    return errorResponse(
       "Request body must be valid JSON.",
       "INVALID_REQUEST",
       400
     );
   }
 
-  if (!body || typeof body !== "object") {
-    return jsonError("Invalid request payload.", "INVALID_REQUEST", 400);
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return errorResponse("Invalid request payload.", "INVALID_REQUEST", 400);
   }
 
   const record = body as Record<string, unknown>;
-  const mode = record.mode;
-  if (typeof mode !== "string" || !VALID_MODES.has(mode as LukasMode)) {
-    return jsonError(
-      "Invalid mode. Expected 'scan', 'ask', or 'read_text'.",
+  const rawIntent = record.intent;
+
+  if (
+    typeof rawIntent !== "string" ||
+    !VALID_INTENTS.has(rawIntent as AnalysisIntent)
+  ) {
+    return errorResponse(
+      "Invalid analysis intent. Expected SCAN_SURROUNDINGS, READ_TEXT, or ASK_LUKAS.",
       "INVALID_REQUEST",
       400
     );
   }
 
-  const typedMode = mode as LukasMode;
-  const rawQuestion =
+  const intent = rawIntent as AnalysisIntent;
+  const question =
     typeof record.question === "string" ? record.question.trim() : undefined;
 
-  if (typedMode === "ask" && (!rawQuestion || rawQuestion.length === 0)) {
-    return jsonError(
-      "Please ask a question before submitting in Ask Lukas mode.",
+  if (intent === "ASK_LUKAS" && (!question || question.length === 0)) {
+    return errorResponse(
+      "Please ask a question when using Ask Lukas.",
       "INVALID_REQUEST",
       400
     );
   }
 
-  if (rawQuestion && rawQuestion.length > 500) {
-    return jsonError(
+  if (question && question.length > 500) {
+    return errorResponse(
       "Question is too long. Please keep it under 500 characters.",
       "INVALID_REQUEST",
       400
     );
   }
 
-  const imageResult = validateImagePayload(record.imageBase64, record.mimeType);
-  if (!imageResult.ok) {
-    return jsonError(imageResult.error, "INVALID_IMAGE", 400);
+  const imageCheck = normalizeAndValidateImage(
+    record.image,
+    record.mimeType
+  );
+  if (!imageCheck.ok) {
+    return errorResponse(imageCheck.error, imageCheck.code, imageCheck.status);
   }
 
   try {
-    const { description, model } = await analyzeSceneWithGemini({
-      base64Data: imageResult.data.base64Data,
-      mimeType: imageResult.data.mimeType,
-      mode: typedMode,
-      question: rawQuestion,
+    const result = await analyzeImageWithGroq({
+      imageDataUrl: imageCheck.dataUrl,
+      intent,
+      question,
     });
 
-    return NextResponse.json<AnalyzeSuccessResponse>(
-      {
-        mode: typedMode,
-        description,
-        question: typedMode === "ask" ? rawQuestion : undefined,
-        model,
-        timestamp: new Date().toISOString(),
-      },
-      { status: 200 }
-    );
+    return NextResponse.json<AnalyzeApiSuccessResponse>(result, { status: 200 });
   } catch (error) {
-    if (error instanceof GeminiConfigError) {
-      return jsonError(error.message, "MISSING_API_KEY", 503);
+    if (error instanceof GroqServiceError) {
+      return errorResponse(error.message, error.code, error.status);
     }
 
-    if (error instanceof GeminiUpstreamError) {
-      const status =
-        error.status === 429
-          ? 429
-          : error.status && error.status >= 400 && error.status < 600
-          ? error.status
-          : 502;
-      const friendlyMessage =
-        status === 429
-          ? "Gemini API rate limit reached. Please wait a moment and try again."
-          : "Unable to analyze the image right now. Please try again.";
-      return jsonError(friendlyMessage, "GEMINI_API_ERROR", status);
-    }
-
-    return jsonError(
-      "An unexpected server error occurred while analyzing the scene.",
-      "GEMINI_API_ERROR",
+    return errorResponse(
+      "An unexpected server error occurred while analyzing the image.",
+      "GROQ_API_ERROR",
       500
     );
   }

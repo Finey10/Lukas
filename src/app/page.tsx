@@ -1,30 +1,66 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ActionControls } from "@/components/ActionControls";
-import { AskFallbackInput } from "@/components/AskFallbackInput";
-import { CameraPreview } from "@/components/CameraPreview";
+import { AccessibilityControls } from "@/components/AccessibilityControls";
+import { CameraView } from "@/components/CameraView";
 import { HeaderLogo } from "@/components/HeaderLogo";
 import { ResponsePanel } from "@/components/ResponsePanel";
+import { ScanButton } from "@/components/ScanButton";
 import { ScreenReaderAnnouncer } from "@/components/ScreenReaderAnnouncer";
 import { StatusIndicators } from "@/components/StatusIndicators";
+import { VoiceButton } from "@/components/VoiceButton";
 import { useCamera } from "@/hooks/useCamera";
 import { useSpeechRecognition } from "@/hooks/useSpeechRecognition";
 import { useSpeechSynthesis } from "@/hooks/useSpeechSynthesis";
 import type {
-  AnalyzeErrorResponse,
-  AnalyzeRequestPayload,
-  AnalyzeSuccessResponse,
+  AccessibilityPreferences,
+  AnalysisIntent,
+  AnalyzeApiErrorResponse,
+  AnalyzeApiSuccessResponse,
   AnnouncementMessage,
-  LukasInteractionResult,
   LukasMode,
+  LukasResponseItem,
+  ResponsePanelState,
+  VoiceInteractionStage,
 } from "@/types/lukas";
 
-const MODE_OVERLAY_LABELS: Record<LukasMode, string> = {
-  scan: "Scanning surroundings…",
-  ask: "Answering your question…",
-  read_text: "Reading visible text…",
+const MODE_TO_INTENT: Record<LukasMode, AnalysisIntent> = {
+  scan: "SCAN_SURROUNDINGS",
+  read_text: "READ_TEXT",
+  ask: "ASK_LUKAS",
 };
+
+const LOADING_OVERLAY_LABELS: Record<LukasMode, string> = {
+  scan: "Thinking… Analyzing surroundings",
+  ask: "Thinking… Answering your question",
+  read_text: "Thinking… Reading visible text",
+};
+
+const REQUEST_TIMEOUT_MS = 30_000;
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        resolve(reader.result);
+      } else {
+        reject(new Error("Failed to encode captured image."));
+      }
+    };
+    reader.onerror = () => {
+      reject(new Error("Failed to read captured image data."));
+    };
+    reader.readAsDataURL(blob);
+  });
+}
+
+function buildSpokenText(item: LukasResponseItem): string {
+  if (item.caution && !item.description.includes(item.caution)) {
+    return `${item.description} Note: ${item.caution}`;
+  }
+  return item.description;
+}
 
 export default function HomePage() {
   const camera = useCamera();
@@ -32,12 +68,28 @@ export default function HomePage() {
   const speechOutput = useSpeechSynthesis();
 
   const abortControllerRef = useRef<AbortController | null>(null);
+  const isRequestInFlightRef = useRef(false);
   const announcementIdRef = useRef(0);
+  const lastAttemptRef = useRef<{ mode: LukasMode; question?: string } | null>(
+    null
+  );
 
-  const [isAnalyzing, setIsAnalyzing] = useState(false);
-  const [activeMode, setActiveMode] = useState<LukasMode | null>(null);
-  const [result, setResult] = useState<LukasInteractionResult | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [panelState, setPanelState] = useState<ResponsePanelState>("empty");
+  const [loadingMode, setLoadingMode] = useState<LukasMode | null>(null);
+  const [responseItem, setResponseItem] = useState<LukasResponseItem | null>(
+    null
+  );
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const [questionDraft, setQuestionDraft] = useState("");
+  const [isRecognizedDraft, setIsRecognizedDraft] = useState(false);
+
+  const [preferences, setPreferences] = useState<AccessibilityPreferences>({
+    autoSpeak: true,
+    textScale: "normal",
+    highContrastBorders: false,
+  });
+
   const [politeAnnouncement, setPoliteAnnouncement] =
     useState<AnnouncementMessage | null>(null);
   const [assertiveAnnouncement, setAssertiveAnnouncement] =
@@ -66,98 +118,196 @@ export default function HomePage() {
     };
   }, []);
 
-  const runVisionAnalysis = useCallback(
-    async (mode: LukasMode, question?: string) => {
-      if (isAnalyzing) return;
-
-      speechOutput.stop();
-      setActionError(null);
-
-      const frame = camera.captureFrame();
-      if (!frame) {
-        const msg =
-          "Camera frame is not ready yet. Please ensure camera permission is granted and try again.";
-        setActionError(msg);
-        announce(msg, "assertive");
-        speechOutput.speak(msg);
-        return;
+  const speakIfEnabled = useCallback(
+    (text: string) => {
+      if (preferences.autoSpeak && speechOutput.isSupported) {
+        speechOutput.speak(text);
       }
+    },
+    [preferences.autoSpeak, speechOutput]
+  );
 
-      abortControllerRef.current?.abort();
-      const controller = new AbortController();
-      abortControllerRef.current = controller;
+  const handleStartCamera = useCallback(async () => {
+    announce("Starting camera.", "polite");
+    await camera.startCamera();
+  }, [announce, camera]);
 
-      setIsAnalyzing(true);
-      setActiveMode(mode);
-      announce(MODE_OVERLAY_LABELS[mode], "polite");
+  const handleStopCamera = useCallback(() => {
+    camera.stopCamera();
+    announce("Camera stopped.", "polite");
+  }, [announce, camera]);
 
-      const payload: AnalyzeRequestPayload = {
-        imageBase64: frame.imageBase64,
-        mimeType: frame.mimeType,
-        mode,
-        question,
-      };
+  const handleCaptureImage = useCallback(async () => {
+    if (isRequestInFlightRef.current) return;
+
+    if (camera.status !== "ready") {
+      const msg = "Start the camera before capturing an image.";
+      setPanelState("error");
+      setErrorMessage(msg);
+      announce(msg, "assertive");
+      speakIfEnabled(msg);
+      return;
+    }
+
+    const captured = await camera.captureImage();
+    if (!captured) {
+      const msg = "Unable to capture a camera frame right now. Please try again.";
+      setPanelState("error");
+      setErrorMessage(msg);
+      announce(msg, "assertive");
+      speakIfEnabled(msg);
+      return;
+    }
+
+    setErrorMessage(null);
+    announce("Image captured as compressed JPEG preview.", "polite");
+  }, [announce, camera, speakIfEnabled]);
+
+  const handleRetakeImage = useCallback(async () => {
+    if (isRequestInFlightRef.current) return;
+    await camera.retakeImage();
+    announce("Captured preview cleared. Ready to retake image.", "polite");
+  }, [announce, camera]);
+
+  const runAnalysisRequest = useCallback(
+    async (mode: LukasMode, customQuestion?: string) => {
+      if (isRequestInFlightRef.current) return;
+      isRequestInFlightRef.current = true;
+
+      lastAttemptRef.current = { mode, question: customQuestion };
+      speechOutput.stop();
+      speechInput.clearError();
+      setErrorMessage(null);
 
       try {
-        const response = await fetch("/api/analyze", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-          signal: controller.signal,
-        });
+        // Always use the latest captured image, or capture one if camera is live
+        let captured = camera.capturedImage;
+        if (!captured) {
+          if (camera.status !== "ready") {
+            const msg =
+              "Camera preview is not ready yet. Start the camera or capture an image first.";
+            setPanelState("error");
+            setErrorMessage(msg);
+            announce(msg, "assertive");
+            speakIfEnabled(msg);
+            return;
+          }
+          captured = await camera.captureImage();
+        }
 
-        const data = (await response.json()) as
-          | AnalyzeSuccessResponse
-          | AnalyzeErrorResponse;
-
-        if (!response.ok || "error" in data) {
-          const message =
-            "error" in data
-              ? data.error
-              : "Lukas could not analyze this scene. Please try again.";
-          setActionError(message);
-          announce(message, "assertive");
-          speechOutput.speak(message);
+        if (!captured) {
+          const msg =
+            "Unable to capture a camera frame right now. Please try again.";
+          setPanelState("error");
+          setErrorMessage(msg);
+          announce(msg, "assertive");
+          speakIfEnabled(msg);
           return;
         }
 
-        const nextResult: LukasInteractionResult = {
-          id: `${Date.now()}`,
-          mode: data.mode,
-          description: data.description,
-          question: data.question,
-          model: data.model,
-          timestamp: data.timestamp,
-        };
+        setPanelState("loading");
+        setLoadingMode(mode);
+        announce(LOADING_OVERLAY_LABELS[mode], "polite");
 
-        setResult(nextResult);
-        announce(data.description, "assertive");
-        speechOutput.speak(data.description);
-      } catch (err) {
-        if ((err as Error)?.name === "AbortError") return;
-        const message =
-          "Network error while contacting Lukas AI. Check your connection and try again.";
-        setActionError(message);
-        announce(message, "assertive");
-        speechOutput.speak(message);
+        abortControllerRef.current?.abort();
+        const controller = new AbortController();
+        abortControllerRef.current = controller;
+        let timedOut = false;
+        const timeoutId = window.setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, REQUEST_TIMEOUT_MS);
+
+        try {
+          const imageDataUrl = await blobToDataUrl(captured.blob);
+          const intent = MODE_TO_INTENT[mode];
+
+          const response = await fetch("/api/analyze", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              image: imageDataUrl,
+              intent,
+              question: mode === "ask" ? customQuestion : undefined,
+            }),
+            signal: controller.signal,
+          });
+
+          let payload:
+            | AnalyzeApiSuccessResponse
+            | AnalyzeApiErrorResponse
+            | null = null;
+          try {
+            payload = (await response.json()) as
+              | AnalyzeApiSuccessResponse
+              | AnalyzeApiErrorResponse;
+          } catch {
+            payload = null;
+          }
+
+          if (!response.ok || !payload || "error" in payload) {
+            const message =
+              payload && "error" in payload
+                ? payload.error
+                : "Lukas AI received an unexpected server response. Please try again.";
+            setPanelState("error");
+            setErrorMessage(message);
+            announce(message, "assertive");
+            speakIfEnabled(message);
+            return;
+          }
+
+          const displayAnswer = payload.answer || payload.summary;
+          const nextItem: LukasResponseItem = {
+            id: `analysis-${Date.now()}`,
+            mode,
+            description: displayAnswer,
+            summary: payload.summary,
+            objects: payload.objects,
+            detectedText: payload.detectedText,
+            caution: payload.caution,
+            question: mode === "ask" ? customQuestion : undefined,
+            timestamp: new Date().toISOString(),
+          };
+
+          setResponseItem(nextItem);
+          setPanelState("success");
+
+          const spoken = buildSpokenText(nextItem);
+          announce(spoken, "assertive");
+          speakIfEnabled(spoken);
+        } catch (err) {
+          if ((err as Error)?.name === "AbortError" && !timedOut) {
+            return;
+          }
+          const message = timedOut
+            ? "The analysis request timed out. Please check your connection and try again."
+            : "Network error while contacting Lukas AI. Check your connection and try again.";
+          setPanelState("error");
+          setErrorMessage(message);
+          announce(message, "assertive");
+          speakIfEnabled(message);
+        } finally {
+          window.clearTimeout(timeoutId);
+          setLoadingMode(null);
+        }
       } finally {
-        setIsAnalyzing(false);
-        setActiveMode(null);
+        isRequestInFlightRef.current = false;
       }
     },
-    [announce, camera, isAnalyzing, speechOutput]
+    [announce, camera, speakIfEnabled, speechInput, speechOutput]
   );
 
   const handleScanSurroundings = useCallback(() => {
-    void runVisionAnalysis("scan");
-  }, [runVisionAnalysis]);
+    void runAnalysisRequest("scan");
+  }, [runAnalysisRequest]);
 
   const handleReadText = useCallback(() => {
-    void runVisionAnalysis("read_text");
-  }, [runVisionAnalysis]);
+    void runAnalysisRequest("read_text");
+  }, [runAnalysisRequest]);
 
-  const handleAskLukasVoice = useCallback(() => {
-    if (isAnalyzing) return;
+  const handleVoiceAsk = useCallback(() => {
+    if (isRequestInFlightRef.current) return;
 
     if (speechInput.status === "listening") {
       speechInput.stopListening();
@@ -165,61 +315,109 @@ export default function HomePage() {
       return;
     }
 
-    if (camera.status !== "ready") {
-      const msg =
-        "Camera must be active before asking Lukas about your surroundings.";
-      setActionError(msg);
-      announce(msg, "assertive");
-      speechOutput.speak(msg);
-      return;
-    }
-
     if (!speechInput.isSupported) {
       const msg =
-        "Voice recognition is not supported in this browser. Please type your question below.";
-      setActionError(msg);
+        "Speech recognition is not supported in this browser. Type your question in the text box below.";
       announce(msg, "assertive");
-      speechOutput.speak(msg);
+      speakIfEnabled(msg);
       return;
     }
 
-    setActionError(null);
     speechOutput.stop();
+    speechInput.clearError();
+    setErrorMessage(null);
+    setIsRecognizedDraft(false);
     announce("Listening for your question.", "polite");
 
-    speechInput.startListening((transcript) => {
-      void runVisionAnalysis("ask", transcript);
+    speechInput.startListening({
+      onInterim: (interim) => {
+        setQuestionDraft(interim);
+      },
+      onFinal: (transcript) => {
+        setQuestionDraft(transcript);
+        setIsRecognizedDraft(true);
+        announce(
+          `Recognized question: ${transcript}. Review or edit it below, then tap Send Question.`,
+          "polite"
+        );
+      },
     });
-  }, [
-    announce,
-    camera.status,
-    isAnalyzing,
-    runVisionAnalysis,
-    speechInput,
-    speechOutput,
-  ]);
+  }, [announce, speakIfEnabled, speechInput, speechOutput]);
 
-  const handleAskTypedQuestion = useCallback(
-    (question: string) => {
-      void runVisionAnalysis("ask", question);
+  const handleQuestionSubmit = useCallback(
+    (event: React.FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      const trimmed = questionDraft.trim();
+      if (!trimmed || isRequestInFlightRef.current) return;
+      setQuestionDraft("");
+      setIsRecognizedDraft(false);
+      void runAnalysisRequest("ask", trimmed);
     },
-    [runVisionAnalysis]
+    [questionDraft, runAnalysisRequest]
   );
 
-  const handleRepeatOrStop = useCallback(() => {
-    if (!result) return;
-    if (speechOutput.isSpeaking) {
-      speechOutput.stop();
-      announce("Stopped speaking.", "polite");
+  const handleRetryLastAttempt = useCallback(() => {
+    const last = lastAttemptRef.current;
+    if (last) {
+      void runAnalysisRequest(last.mode, last.question);
     } else {
-      speechOutput.speak(result.description);
-      announce("Repeating response.", "polite");
+      void runAnalysisRequest("scan");
     }
-  }, [announce, result, speechOutput]);
+  }, [runAnalysisRequest]);
 
-  const combinedError = actionError ?? speechInput.errorMessage;
-  const canCapture = camera.status === "ready";
+  const handleRepeatResponse = useCallback(() => {
+    if (!responseItem) return;
+    speechOutput.speak(buildSpokenText(responseItem));
+    announce("Repeating scene description.", "polite");
+  }, [announce, responseItem, speechOutput]);
+
+  const handleStopSpeaking = useCallback(() => {
+    speechOutput.stop();
+    announce("Stopped voice playback.", "polite");
+  }, [announce, speechOutput]);
+
+  const handleRepeatOrStop = useCallback(() => {
+    if (speechOutput.isSpeaking) {
+      handleStopSpeaking();
+    } else {
+      handleRepeatResponse();
+    }
+  }, [handleRepeatResponse, handleStopSpeaking, speechOutput.isSpeaking]);
+
+  const handleTestVoice = useCallback(() => {
+    speechOutput.speak(
+      "Hello, I am Lukas. I am ready to help describe your surroundings."
+    );
+    announce("Testing selected speech voice.", "polite");
+  }, [announce, speechOutput]);
+
+  const handleClearError = useCallback(() => {
+    setErrorMessage(null);
+    speechInput.clearError();
+    speechOutput.clearSpeechError();
+    setPanelState(responseItem ? "success" : "empty");
+  }, [responseItem, speechInput, speechOutput]);
+
+  const isLoading = panelState === "loading";
   const isListening = speechInput.status === "listening";
+  const isCameraReady = camera.status === "ready";
+  const speechInputActionError =
+    speechInput.status === "denied" || speechInput.status === "error"
+      ? speechInput.errorMessage
+      : null;
+
+  const effectiveError = errorMessage ?? speechOutput.speechError;
+  const interactionStage: VoiceInteractionStage = isListening
+    ? "listening"
+    : isLoading
+    ? "thinking"
+    : speechOutput.isSpeaking
+    ? "speaking"
+    : panelState === "error" ||
+      Boolean(speechInputActionError) ||
+      Boolean(speechOutput.speechError)
+    ? "error"
+    : "idle";
 
   return (
     <div className="min-h-dvh bg-[#050A18] text-slate-50">
@@ -228,67 +426,249 @@ export default function HomePage() {
         assertiveAnnouncement={assertiveAnnouncement}
       />
 
-      <div className="mx-auto flex w-full max-w-5xl flex-col gap-5 px-4 py-5 sm:px-6 sm:py-8">
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-4 py-5 sm:px-6 sm:py-8">
         <HeaderLogo />
 
         <StatusIndicators
           cameraStatus={camera.status}
           microphoneStatus={speechInput.status}
-          onRetryCamera={() => void camera.startCamera()}
+          interactionStage={interactionStage}
+          onStartCamera={() => void handleStartCamera()}
         />
 
         <main
           id="main-content"
           className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start"
         >
+          {/* Left / Top Column: Camera Preview + Capture / Retake / Start / Stop */}
           <div className="lg:col-span-6">
-            <CameraPreview
+            <CameraView
               videoRef={camera.videoRef}
               status={camera.status}
               facingMode={camera.facingMode}
               hasMultipleCameras={camera.hasMultipleCameras}
               errorMessage={camera.errorMessage}
-              isAnalyzing={isAnalyzing}
-              activeModeLabel={
-                activeMode ? MODE_OVERLAY_LABELS[activeMode] : null
+              capturedImage={camera.capturedImage}
+              isCapturing={camera.isCapturing}
+              isLoading={isLoading}
+              loadingLabel={
+                loadingMode
+                  ? LOADING_OVERLAY_LABELS[loadingMode]
+                  : "Thinking… Analyzing surroundings"
               }
-              onRetryCamera={() => void camera.startCamera()}
+              highContrastBorders={preferences.highContrastBorders}
+              onStartCamera={() => void handleStartCamera()}
+              onStopCamera={handleStopCamera}
               onSwitchCamera={() => void camera.switchCamera()}
+              onCaptureImage={() => void handleCaptureImage()}
+              onRetakeImage={() => void handleRetakeImage()}
             />
           </div>
 
+          {/* Right / Bottom Column: Controls, Question Review/Fallback, Response Panel, Accessibility */}
           <div className="flex flex-col gap-5 lg:col-span-6">
-            <ActionControls
-              canCapture={canCapture}
-              isAnalyzing={isAnalyzing}
-              activeMode={activeMode}
-              isListening={isListening}
-              interimTranscript={speechInput.interimTranscript}
-              hasResponse={Boolean(result)}
-              isSpeaking={speechOutput.isSpeaking}
-              isSpeechOutputSupported={speechOutput.isSupported}
-              onScanSurroundings={handleScanSurroundings}
-              onAskLukasVoice={handleAskLukasVoice}
-              onReadText={handleReadText}
-              onRepeatOrStop={handleRepeatOrStop}
-            />
+            <section
+              id="action-controls"
+              tabIndex={-1}
+              aria-labelledby="controls-section-heading"
+              className="flex flex-col gap-3 focus:outline-none"
+            >
+              <h2
+                id="controls-section-heading"
+                className="text-base font-semibold text-slate-100"
+              >
+                Voice &amp; Vision Controls
+              </h2>
 
-            <AskFallbackInput
-              canCapture={canCapture}
-              isAnalyzing={isAnalyzing}
-              isVoicePreferredFallback={
-                speechInput.status === "unsupported" ||
-                speechInput.status === "denied"
-              }
-              onSubmitQuestion={handleAskTypedQuestion}
-            />
+              <ScanButton
+                variant="scan"
+                isLoading={isLoading && loadingMode === "scan"}
+                disabled={isLoading || isListening}
+                highContrastBorders={preferences.highContrastBorders}
+                onClick={handleScanSurroundings}
+              />
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <VoiceButton
+                  isListening={isListening}
+                  isThinking={isLoading && loadingMode === "ask"}
+                  isUnsupported={!speechInput.isSupported}
+                  disabled={isLoading}
+                  interimTranscript={speechInput.interimTranscript}
+                  highContrastBorders={preferences.highContrastBorders}
+                  onClick={handleVoiceAsk}
+                />
+
+                <ScanButton
+                  variant="read_text"
+                  isLoading={isLoading && loadingMode === "read_text"}
+                  disabled={isLoading || isListening}
+                  highContrastBorders={preferences.highContrastBorders}
+                  onClick={handleReadText}
+                />
+              </div>
+
+              {/* Speech Input Error & Retry Strip */}
+              {speechInputActionError && (
+                <div
+                  role="alert"
+                  className="flex flex-col gap-2.5 rounded-2xl border border-amber-400/60 bg-amber-950/50 p-3.5 text-sm text-amber-100"
+                >
+                  <p className="font-medium leading-relaxed">
+                    {speechInputActionError}
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {speechInput.isSupported && (
+                      <button
+                        type="button"
+                        onClick={handleVoiceAsk}
+                        className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-cyan-400 px-4 py-2 text-sm font-bold text-[#050A18] transition hover:bg-cyan-300 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-white"
+                      >
+                        Retry Microphone
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => speechInput.clearError()}
+                      className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-amber-300/60 px-4 py-2 text-sm font-semibold text-amber-100 transition hover:bg-amber-900/50 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-white"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Recognized Question Preview / Editable Input + Fallback */}
+              <form
+                onSubmit={handleQuestionSubmit}
+                aria-label="Review, edit, or type a question for Lukas"
+                className={`rounded-2xl border bg-[#0B142B] p-3.5 ${
+                  isRecognizedDraft
+                    ? "border-cyan-300 shadow-[0_0_20px_rgba(34,211,238,0.16)]"
+                    : preferences.highContrastBorders
+                    ? "border-cyan-300"
+                    : "border-cyan-500/25"
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label
+                    htmlFor="lukas-question-input"
+                    className="block text-sm font-semibold text-slate-200"
+                  >
+                    {isListening
+                      ? "Listening — speech appears below:"
+                      : isRecognizedDraft
+                      ? "Recognized question — review or edit before sending:"
+                      : speechInput.status === "unsupported" ||
+                        speechInput.status === "denied"
+                      ? "Type a question for Lukas (voice input unavailable):"
+                      : "Your question (speak with Ask Lukas or type below):"}
+                  </label>
+
+                  {isRecognizedDraft && (
+                    <span className="rounded-full border border-cyan-400/50 bg-cyan-500/20 px-2.5 py-0.5 text-xs font-semibold text-cyan-200">
+                      Ready to Send
+                    </span>
+                  )}
+                </div>
+
+                <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+                  <input
+                    id="lukas-question-input"
+                    type="text"
+                    value={questionDraft}
+                    onChange={(e) => {
+                      setQuestionDraft(e.target.value);
+                      if (e.target.value.trim().length === 0) {
+                        setIsRecognizedDraft(false);
+                      }
+                    }}
+                    placeholder="Example: Is there a chair ahead?"
+                    maxLength={500}
+                    disabled={isLoading}
+                    className="min-h-[48px] w-full rounded-xl border border-cyan-500/35 bg-[#050A18] px-3.5 py-2 text-base text-white placeholder:text-slate-400 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-cyan-300 disabled:opacity-50"
+                  />
+
+                  <div className="flex shrink-0 gap-2">
+                    <button
+                      type="submit"
+                      disabled={
+                        isLoading ||
+                        isListening ||
+                        questionDraft.trim().length === 0
+                      }
+                      className="min-h-[48px] flex-1 rounded-xl bg-cyan-400 px-5 py-2 text-base font-bold text-[#050A18] transition hover:bg-cyan-300 disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-400 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-white sm:flex-initial"
+                    >
+                      Send Question
+                    </button>
+
+                    {questionDraft.length > 0 && !isListening && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQuestionDraft("");
+                          setIsRecognizedDraft(false);
+                        }}
+                        disabled={isLoading}
+                        className="min-h-[48px] rounded-xl border border-slate-600 bg-[#050A18] px-3.5 py-2 text-sm font-semibold text-slate-200 transition hover:border-slate-400 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-cyan-300"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {!isCameraReady && !camera.capturedImage && (
+                  <p className="mt-2 text-xs text-slate-300">
+                    Tip: Start the camera for live capture before scanning or
+                    sending a question.
+                  </p>
+                )}
+              </form>
+            </section>
 
             <ResponsePanel
-              result={result}
-              isAnalyzing={isAnalyzing}
-              activeMode={activeMode}
-              errorMessage={combinedError}
+              panelState={panelState}
+              responseItem={responseItem}
+              loadingMode={loadingMode}
+              errorMessage={effectiveError}
               isSpeaking={speechOutput.isSpeaking}
+              isSpeechOutputSupported={speechOutput.isSupported}
+              textScale={preferences.textScale}
+              highContrastBorders={preferences.highContrastBorders}
+              onRepeatResponse={handleRepeatResponse}
+              onStopSpeaking={handleStopSpeaking}
+              onRetryAction={handleRetryLastAttempt}
+              onClearError={handleClearError}
+            />
+
+            <AccessibilityControls
+              preferences={preferences}
+              canRepeatResponse={
+                panelState === "success" && responseItem !== null
+              }
+              isSpeaking={speechOutput.isSpeaking}
+              isSpeechOutputSupported={speechOutput.isSupported}
+              voices={speechOutput.voices}
+              selectedVoiceURI={speechOutput.selectedVoiceURI}
+              onSelectVoiceURI={speechOutput.setSelectedVoiceURI}
+              onTestVoice={handleTestVoice}
+              onToggleAutoSpeak={() =>
+                setPreferences((prev) => ({
+                  ...prev,
+                  autoSpeak: !prev.autoSpeak,
+                }))
+              }
+              onChangeTextScale={(textScale) =>
+                setPreferences((prev) => ({ ...prev, textScale }))
+              }
+              onToggleHighContrastBorders={() =>
+                setPreferences((prev) => ({
+                  ...prev,
+                  highContrastBorders: !prev.highContrastBorders,
+                }))
+              }
+              onRepeatOrStop={handleRepeatOrStop}
             />
           </div>
         </main>
