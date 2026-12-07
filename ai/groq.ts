@@ -6,14 +6,14 @@ import Groq, {
   PermissionDeniedError,
   RateLimitError,
 } from "groq-sdk";
-import { buildIntentInstruction, LUKAS_SYSTEM_PROMPT } from "@/lib/prompts";
+import { buildIntentInstruction, LUKAS_SYSTEM_PROMPT } from "@ai/prompts";
 import type {
   AnalysisIntent,
   AnalyzeApiErrorCode,
   AnalyzeApiSuccessResponse,
   DetectedObject,
   ObjectPosition,
-} from "@/types/lukas";
+} from "@backend/types";
 
 const GROQ_TIMEOUT_MS = 25_000;
 const VALID_POSITIONS = new Set<ObjectPosition>([

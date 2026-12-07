@@ -7,7 +7,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import type { MicrophoneStatus } from "@/types/lukas";
+import type { MicrophoneStatus } from "@backend/types";
 
 interface SpeechRecognitionAlternativeLike {
   transcript: string;

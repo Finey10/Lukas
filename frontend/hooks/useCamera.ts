@@ -5,7 +5,7 @@ import type {
   CameraFacingMode,
   CameraStatus,
   CapturedImage,
-} from "@/types/lukas";
+} from "@backend/types";
 
 interface UseCameraResult {
   videoRef: React.RefObject<HTMLVideoElement | null>;

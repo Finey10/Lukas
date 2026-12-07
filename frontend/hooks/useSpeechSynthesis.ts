@@ -7,7 +7,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import type { SpeechOutputStatus, VoiceOption } from "@/types/lukas";
+import type { SpeechOutputStatus, VoiceOption } from "@backend/types";
 
 interface UseSpeechSynthesisResult {
   status: SpeechOutputStatus;

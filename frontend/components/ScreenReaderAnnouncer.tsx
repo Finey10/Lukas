@@ -1,4 +1,4 @@
-import type { AnnouncementMessage } from "@/types/lukas";
+import type { AnnouncementMessage } from "@backend/types";
 
 interface ScreenReaderAnnouncerProps {
   politeAnnouncement: AnnouncementMessage | null;

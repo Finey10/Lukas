@@ -1,4 +1,4 @@
-import type { AnalysisIntent } from "@/types/lukas";
+import type { AnalysisIntent } from "@backend/types";
 
 export const LUKAS_SYSTEM_PROMPT = `You are Lukas, a friendly, calm, and helpful visual assistance companion for visually impaired individuals.
 

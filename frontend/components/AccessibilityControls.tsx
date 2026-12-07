@@ -2,7 +2,7 @@ import type {
   AccessibilityPreferences,
   TextScaleOption,
   VoiceOption,
-} from "@/types/lukas";
+} from "@backend/types";
 
 interface AccessibilityControlsProps {
   preferences: AccessibilityPreferences;

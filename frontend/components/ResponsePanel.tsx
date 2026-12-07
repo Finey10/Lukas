@@ -3,7 +3,7 @@ import type {
   LukasResponseItem,
   ResponsePanelState,
   TextScaleOption,
-} from "@/types/lukas";
+} from "@backend/types";
 
 interface ResponsePanelProps {
   panelState: ResponsePanelState;

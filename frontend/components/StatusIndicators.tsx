@@ -2,7 +2,7 @@ import type {
   CameraStatus,
   MicrophoneStatus,
   VoiceInteractionStage,
-} from "@/types/lukas";
+} from "@backend/types";
 
 interface StatusIndicatorsProps {
   cameraStatus: CameraStatus;
