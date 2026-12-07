@@ -1,0 +1,135 @@
+import type { CameraStatus, MicrophoneStatus } from "@/types/lukas";
+
+interface StatusIndicatorsProps {
+  cameraStatus: CameraStatus;
+  microphoneStatus: MicrophoneStatus;
+  onRetryCamera: () => void;
+}
+
+interface BadgeStyle {
+  label: string;
+  containerClass: string;
+  dotClass: string;
+}
+
+function getCameraBadge(status: CameraStatus): BadgeStyle {
+  switch (status) {
+    case "ready":
+      return {
+        label: "Camera: Ready",
+        containerClass: "border-emerald-400/40 bg-emerald-950/50 text-emerald-200",
+        dotClass: "bg-emerald-400",
+      };
+    case "initializing":
+      return {
+        label: "Camera: Starting",
+        containerClass: "border-cyan-400/40 bg-cyan-950/50 text-cyan-200",
+        dotClass: "bg-cyan-400 animate-pulse",
+      };
+    case "denied":
+      return {
+        label: "Camera: Permission Denied",
+        containerClass: "border-amber-400/50 bg-amber-950/60 text-amber-200",
+        dotClass: "bg-amber-400",
+      };
+    case "unavailable":
+      return {
+        label: "Camera: Unavailable",
+        containerClass: "border-rose-400/50 bg-rose-950/60 text-rose-200",
+        dotClass: "bg-rose-400",
+      };
+    case "error":
+      return {
+        label: "Camera: Error",
+        containerClass: "border-rose-400/50 bg-rose-950/60 text-rose-200",
+        dotClass: "bg-rose-400",
+      };
+  }
+}
+
+function getMicrophoneBadge(status: MicrophoneStatus): BadgeStyle {
+  switch (status) {
+    case "ready":
+      return {
+        label: "Microphone: Ready",
+        containerClass: "border-emerald-400/40 bg-emerald-950/50 text-emerald-200",
+        dotClass: "bg-emerald-400",
+      };
+    case "listening":
+      return {
+        label: "Microphone: Listening",
+        containerClass: "border-cyan-300 bg-cyan-900/60 text-cyan-100",
+        dotClass: "bg-cyan-300 animate-ping",
+      };
+    case "denied":
+      return {
+        label: "Microphone: Permission Denied",
+        containerClass: "border-amber-400/50 bg-amber-950/60 text-amber-200",
+        dotClass: "bg-amber-400",
+      };
+    case "unsupported":
+      return {
+        label: "Microphone: Voice Unsupported",
+        containerClass: "border-amber-400/50 bg-amber-950/60 text-amber-200",
+        dotClass: "bg-amber-400",
+      };
+    case "error":
+      return {
+        label: "Microphone: Error",
+        containerClass: "border-rose-400/50 bg-rose-950/60 text-rose-200",
+        dotClass: "bg-rose-400",
+      };
+  }
+}
+
+export function StatusIndicators({
+  cameraStatus,
+  microphoneStatus,
+  onRetryCamera,
+}: StatusIndicatorsProps) {
+  const camBadge = getCameraBadge(cameraStatus);
+  const micBadge = getMicrophoneBadge(microphoneStatus);
+  const showRetryCamera =
+    cameraStatus === "denied" ||
+    cameraStatus === "unavailable" ||
+    cameraStatus === "error";
+
+  return (
+    <section
+      aria-label="Device sensor status"
+      className="flex flex-wrap items-center gap-2.5"
+    >
+      <div
+        role="status"
+        className={`inline-flex min-h-[40px] items-center gap-2.5 rounded-full border px-3.5 py-1.5 text-sm font-medium ${camBadge.containerClass}`}
+      >
+        <span
+          className={`h-2.5 w-2.5 shrink-0 rounded-full ${camBadge.dotClass}`}
+          aria-hidden="true"
+        />
+        <span>{camBadge.label}</span>
+      </div>
+
+      <div
+        role="status"
+        className={`inline-flex min-h-[40px] items-center gap-2.5 rounded-full border px-3.5 py-1.5 text-sm font-medium ${micBadge.containerClass}`}
+      >
+        <span
+          className={`h-2.5 w-2.5 shrink-0 rounded-full ${micBadge.dotClass}`}
+          aria-hidden="true"
+        />
+        <span>{micBadge.label}</span>
+      </div>
+
+      {showRetryCamera && (
+        <button
+          type="button"
+          onClick={onRetryCamera}
+          className="inline-flex min-h-[40px] items-center justify-center rounded-full border border-cyan-400/60 bg-cyan-500/15 px-4 py-1.5 text-sm font-semibold text-cyan-200 transition hover:bg-cyan-500/25 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-cyan-300"
+        >
+          Retry Camera
+        </button>
+      )}
+    </section>
+  );
+}
