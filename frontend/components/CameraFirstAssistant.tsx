@@ -34,6 +34,7 @@ type CameraFirstState =
   | "IMAGE_CAPTURED"
   | "ANALYZING"
   | "SPEAKING"
+  | "PAUSED"
   | "RESULT_READY"
   | "LISTENING"
   | "ERROR";
@@ -134,11 +135,18 @@ export function CameraFirstAssistant() {
   const lastQuestionRef = useRef<string>("");
   const wasSpeakingRef = useRef(false);
   const autoListenItemIdRef = useRef<string | null>(null);
-  const swipeStartRef = useRef<{ x: number; y: number; time: number } | null>(
+  const singleTouchStartRef = useRef<{ x: number; y: number; time: number } | null>(
     null
   );
-  const lastVoiceZoneTapRef = useRef<number>(0);
+  const twoFingerSwipeRef = useRef<{ x: number; y: number; time: number } | null>(
+    null
+  );
+  const lastMultiTouchAtRef = useRef<number>(0);
+  const tapCountRef = useRef<number>(0);
+  const tapCommitTimerRef = useRef<number | null>(null);
+  const lastStoppedAtRef = useRef<number>(0);
   const lastTouchHandledRef = useRef<number>(0);
+  const listenStartTimerRef = useRef<number | null>(null);
   const primaryButtonRef = useRef<HTMLButtonElement | null>(null);
 
   const announce = useCallback(
@@ -197,6 +205,12 @@ export function CameraFirstAssistant() {
   useEffect(() => {
     return () => {
       abortControllerRef.current?.abort();
+      if (listenStartTimerRef.current !== null) {
+        window.clearTimeout(listenStartTimerRef.current);
+      }
+      if (tapCommitTimerRef.current !== null) {
+        window.clearTimeout(tapCommitTimerRef.current);
+      }
     };
   }, []);
 
@@ -495,11 +509,56 @@ export function CameraFirstAssistant() {
     [announce, speakAnalysisAndTransition, speakCue, speechOutput]
   );
 
+  const clearTapSequence = useCallback(() => {
+    tapCountRef.current = 0;
+    if (tapCommitTimerRef.current !== null) {
+      window.clearTimeout(tapCommitTimerRef.current);
+      tapCommitTimerRef.current = null;
+    }
+  }, []);
+
+  const handlePauseSpeaking = useCallback(() => {
+    wasSpeakingRef.current = false;
+    if (listenStartTimerRef.current !== null) {
+      window.clearTimeout(listenStartTimerRef.current);
+      listenStartTimerRef.current = null;
+    }
+    lastStoppedAtRef.current = Date.now();
+    speechOutput.pause();
+    triggerHapticFeedback(true, 20);
+    const prompt =
+      "Speech paused. Double-tap to continue, triple-tap for follow-up questions, or swipe up with two fingers for a new photo.";
+    setUiState("PAUSED");
+    setStatusPrompt(prompt);
+    announce(prompt, "polite");
+  }, [announce, speechOutput]);
+
+  const handleContinueSpeaking = useCallback(() => {
+    if (!responseItem) return;
+    if (!speechOutput.isSupported) return;
+    if (listenStartTimerRef.current !== null) {
+      window.clearTimeout(listenStartTimerRef.current);
+      listenStartTimerRef.current = null;
+    }
+    triggerHapticFeedback(true, 20);
+    wasSpeakingRef.current = true;
+    setUiState("SPEAKING");
+    const spoken = buildSpokenText(responseItem);
+    setStatusPrompt(spoken);
+    speechOutput.resume();
+  }, [responseItem, speechOutput]);
+
   const handleStopSpeaking = useCallback(() => {
     wasSpeakingRef.current = false;
+    if (listenStartTimerRef.current !== null) {
+      window.clearTimeout(listenStartTimerRef.current);
+      listenStartTimerRef.current = null;
+    }
+    lastStoppedAtRef.current = Date.now();
     speechOutput.stop();
     triggerHapticFeedback(true, 20);
-    const prompt = "Speech stopped. Tap again to listen, swipe up for a new photo, or ask a question.";
+    const prompt =
+      "Speech stopped. Tap anywhere to speak again, or swipe up with two fingers for a new photo.";
     setUiState("RESULT_READY");
     setStatusPrompt(prompt);
     announce(prompt, "polite");
@@ -509,6 +568,10 @@ export function CameraFirstAssistant() {
   const handleSpeakAgain = useCallback(() => {
     if (!responseItem) return;
     if (!speechOutput.isSupported) return;
+    if (listenStartTimerRef.current !== null) {
+      window.clearTimeout(listenStartTimerRef.current);
+      listenStartTimerRef.current = null;
+    }
     const spoken = buildSpokenText(responseItem);
     triggerHapticFeedback(true, 20);
     wasSpeakingRef.current = true;
@@ -522,6 +585,13 @@ export function CameraFirstAssistant() {
   const handleCaptureAgain = useCallback(async () => {
     wasSpeakingRef.current = false;
     autoListenItemIdRef.current = null;
+    clearTapSequence();
+    if (listenStartTimerRef.current !== null) {
+      window.clearTimeout(listenStartTimerRef.current);
+      listenStartTimerRef.current = null;
+    }
+    abortControllerRef.current?.abort();
+    isInFlightRef.current = false;
     speechOutput.stop();
     speechInput.stopListening();
     triggerHapticFeedback(true, 30);
@@ -539,7 +609,14 @@ export function CameraFirstAssistant() {
     announce("Camera is ready. Capture when you're ready.", "polite");
     speakCue("Camera is ready. Capture when you're ready.");
     window.setTimeout(() => primaryButtonRef.current?.focus(), 60);
-  }, [announce, retakeImage, speakCue, speechInput, speechOutput]);
+  }, [
+    announce,
+    clearTapSequence,
+    retakeImage,
+    speakCue,
+    speechInput,
+    speechOutput,
+  ]);
 
   const handleSpokenOrTypedFollowUp = useCallback(
     async (rawText: string) => {
@@ -581,55 +658,81 @@ export function CameraFirstAssistant() {
     ]
   );
 
-  const handleStartFollowUpVoice = useCallback(() => {
-    if (uiState === "LISTENING") {
-      speechInput.stopListening();
-      setUiState("RESULT_READY");
-      announce("Stopped listening.", "polite");
-      return;
-    }
+  const startSpeechRecognitionSession = speechInput.startListening;
+  const stopSpeechRecognitionSession = speechInput.stopListening;
+  const clearSpeechRecognitionError = speechInput.clearError;
+  const stopSpeechSynthesis = speechOutput.stop;
 
-    if (!speechInput.isSupported) {
-      setShowTextQuestion(true);
-      const msg =
-        "Microphone speech recognition is unavailable. Type your question below.";
-      announce(msg, "assertive");
-      speakCue(msg);
-      return;
-    }
+  const handleStartFollowUpVoice = useCallback(
+    (delayMs = 0) => {
+      if (listenStartTimerRef.current !== null) {
+        window.clearTimeout(listenStartTimerRef.current);
+        listenStartTimerRef.current = null;
+      }
 
-    speechOutput.stop();
-    speechInput.clearError();
-    setErrorMsg(null);
-    setUiState("LISTENING");
-    setStatusPrompt("Listening. Ask your question, or say Capture Again.");
-    triggerHapticFeedback(true, 30);
-    playProcessingStartTone(true);
-    announce("Listening for your question.", "polite");
+      if (uiState === "LISTENING") {
+        stopSpeechRecognitionSession();
+        setUiState("RESULT_READY");
+        announce("Stopped listening.", "polite");
+        return;
+      }
 
-    speechInput.startListening({
-      onFinal: (transcript) => {
-        void handleSpokenOrTypedFollowUp(transcript);
-      },
-    });
-  }, [
-    announce,
-    handleSpokenOrTypedFollowUp,
-    speakCue,
-    speechInput,
-    speechOutput,
-    uiState,
-  ]);
+      if (!speechInput.isSupported) {
+        setShowTextQuestion(true);
+        const msg =
+          "Microphone speech recognition is unavailable. Type your question below.";
+        announce(msg, "assertive");
+        speakCue(msg);
+        return;
+      }
 
-  // Automatically transition from SPEAKING -> hands-free LISTENING (or RESULT_READY) when speech finishes naturally
+      stopSpeechSynthesis();
+      clearSpeechRecognitionError();
+      setErrorMsg(null);
+      setUiState("LISTENING");
+      setStatusPrompt("Listening. Ask your question, or say Capture Again.");
+      triggerHapticFeedback(true, 30);
+      playProcessingStartTone(true);
+      announce("Listening for your question.", "polite");
+
+      const beginListening = () => {
+        listenStartTimerRef.current = null;
+        startSpeechRecognitionSession({
+          onFinal: (transcript) => {
+            void handleSpokenOrTypedFollowUp(transcript);
+          },
+        });
+      };
+
+      if (delayMs > 0) {
+        listenStartTimerRef.current = window.setTimeout(beginListening, delayMs);
+      } else {
+        beginListening();
+      }
+    },
+    [
+      announce,
+      clearSpeechRecognitionError,
+      handleSpokenOrTypedFollowUp,
+      speakCue,
+      speechInput.isSupported,
+      startSpeechRecognitionSession,
+      stopSpeechRecognitionSession,
+      stopSpeechSynthesis,
+      uiState,
+    ]
+  );
+
+  // Automatically transition from SPEAKING -> hands-free LISTENING (or RESULT_READY) only when speech finishes all words
   useEffect(() => {
     if (uiState === "SPEAKING") {
       if (speechOutput.isSpeaking) {
         wasSpeakingRef.current = true;
-      } else if (wasSpeakingRef.current) {
-        wasSpeakingRef.current = false;
+      } else if (!speechOutput.isPaused && wasSpeakingRef.current) {
         const itemId = responseItem?.id ?? "current";
         const timer = window.setTimeout(() => {
+          if (!wasSpeakingRef.current) return;
+          wasSpeakingRef.current = false;
           if (
             prefs.autoListenAfterSpeech &&
             !prefs.screenReaderSafe &&
@@ -637,7 +740,7 @@ export function CameraFirstAssistant() {
             autoListenItemIdRef.current !== itemId
           ) {
             autoListenItemIdRef.current = itemId;
-            handleStartFollowUpVoice();
+            handleStartFollowUpVoice(250);
           } else {
             setUiState("RESULT_READY");
             const prompt =
@@ -645,10 +748,10 @@ export function CameraFirstAssistant() {
             setStatusPrompt(prompt);
             announce(prompt, "polite");
           }
-        }, 0);
+        }, 80);
         return () => window.clearTimeout(timer);
       }
-    } else {
+    } else if (uiState !== "PAUSED") {
       wasSpeakingRef.current = false;
     }
   }, [
@@ -658,6 +761,7 @@ export function CameraFirstAssistant() {
     prefs.screenReaderSafe,
     responseItem?.id,
     speechInput.isSupported,
+    speechOutput.isPaused,
     speechOutput.isSpeaking,
     uiState,
   ]);
@@ -671,13 +775,23 @@ export function CameraFirstAssistant() {
     ) {
       const timer = window.setTimeout(() => {
         setErrorMsg(speechInput.errorMessage);
-        setShowTextQuestion(true);
+        if (
+          speechInput.status === "denied" ||
+          speechInput.status === "unsupported"
+        ) {
+          setShowTextQuestion(true);
+        }
         setUiState("RESULT_READY");
-        announce(speechInput.errorMessage ?? "Voice input error.", "assertive");
+        const spokenNotice =
+          speechInput.status === "denied"
+            ? speechInput.errorMessage ?? "Microphone permission denied."
+            : "I didn't hear a question. Tap anywhere to hear the description again, or swipe up for a new photo.";
+        announce(speechInput.errorMessage ?? spokenNotice, "assertive");
+        speakCue(spokenNotice);
       }, 0);
       return () => window.clearTimeout(timer);
     }
-  }, [announce, speechInput.errorMessage, speechInput.status, uiState]);
+  }, [announce, speakCue, speechInput.errorMessage, speechInput.status, uiState]);
 
   const handlePrimaryAction = useCallback(async () => {
     switch (uiState) {
@@ -693,10 +807,17 @@ export function CameraFirstAssistant() {
         return;
 
       case "SPEAKING":
-        handleStopSpeaking();
+        handlePauseSpeaking();
+        return;
+
+      case "PAUSED":
+        handleContinueSpeaking();
         return;
 
       case "RESULT_READY":
+        if (Date.now() - lastStoppedAtRef.current < 450) {
+          return;
+        }
         await handleCaptureAgain();
         return;
 
@@ -726,8 +847,9 @@ export function CameraFirstAssistant() {
     capturedImage,
     handleCaptureAgain,
     handleCaptureImage,
+    handleContinueSpeaking,
+    handlePauseSpeaking,
     handleSpokenOrTypedFollowUp,
-    handleStopSpeaking,
     runVisionAnalysis,
     speechInput,
     startCamera,
@@ -742,72 +864,169 @@ export function CameraFirstAssistant() {
     void handleSpokenOrTypedFollowUp(trimmed);
   }
 
-  function handleMainTouchStart(e: React.TouchEvent<HTMLElement>) {
-    if (e.touches.length !== 1) {
-      swipeStartRef.current = null;
-      return;
+  function handleStopSpeechAndAskFollowUp() {
+    wasSpeakingRef.current = false;
+    lastStoppedAtRef.current = Date.now();
+    if (responseItem?.id) {
+      autoListenItemIdRef.current = responseItem.id;
     }
-    const target = e.target as HTMLElement | null;
-    if (target?.closest("input, textarea, select")) {
-      swipeStartRef.current = null;
-      return;
-    }
-    const t = e.touches[0];
-    swipeStartRef.current = { x: t.clientX, y: t.clientY, time: Date.now() };
+    stopSpeechSynthesis();
+    handleStartFollowUpVoice(150);
   }
 
-  function handleMainTouchEnd(e: React.TouchEvent<HTMLElement>) {
-    const start = swipeStartRef.current;
-    swipeStartRef.current = null;
-    if (!start || e.changedTouches.length !== 1 || uiState === "CAMERA_READY") {
-      return;
-    }
-    const t = e.changedTouches[0];
-    const dy = start.y - t.clientY; // positive = swipe UP
-    const dx = Math.abs(t.clientX - start.x);
-    const dt = Date.now() - start.time;
-
-    if (dy > 70 && dx < 60 && dt < 700) {
-      lastTouchHandledRef.current = Date.now();
-      void handleCaptureAgain();
-    }
-  }
-
-  function handleVoiceZoneTap(target: HTMLElement | null) {
+  function handleScreenTap(target: HTMLElement | null) {
     if (target?.closest("button, input, textarea, select, a")) return;
 
     const now = Date.now();
-    if (uiState === "SPEAKING") {
-      if (now - lastVoiceZoneTapRef.current <= 360) {
-        lastVoiceZoneTapRef.current = 0;
-        handleStopSpeaking();
-      } else {
-        lastVoiceZoneTapRef.current = now;
+
+    if (uiState === "SPEAKING" || uiState === "PAUSED") {
+      tapCountRef.current += 1;
+
+      if (tapCountRef.current >= 3) {
+        clearTapSequence();
+        handleStopSpeechAndAskFollowUp();
+        return;
       }
+
+      if (tapCommitTimerRef.current !== null) {
+        window.clearTimeout(tapCommitTimerRef.current);
+      }
+
+      const activeState = uiState;
+      tapCommitTimerRef.current = window.setTimeout(() => {
+        const committedCount = tapCountRef.current;
+        tapCountRef.current = 0;
+        tapCommitTimerRef.current = null;
+
+        if (committedCount === 2) {
+          if (activeState === "SPEAKING") {
+            handlePauseSpeaking();
+          } else if (activeState === "PAUSED") {
+            handleContinueSpeaking();
+          }
+        }
+      }, 340);
       return;
     }
 
     if (uiState === "RESULT_READY" && responseItem) {
-      lastVoiceZoneTapRef.current = 0;
+      if (now - lastStoppedAtRef.current < 420) {
+        return;
+      }
+      clearTapSequence();
       handleSpeakAgain();
     }
   }
 
-  function handleVoiceZoneTouchEnd(e: React.TouchEvent<HTMLDivElement>) {
-    if (e.changedTouches.length !== 1) return;
-    // Ignore if user just completed a swipe gesture
-    const start = swipeStartRef.current;
-    if (start) {
-      const dy = Math.abs(start.y - e.changedTouches[0].clientY);
-      if (dy > 25) return;
+  function handleMainTouchStart(e: React.TouchEvent<HTMLElement>) {
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("input, textarea, select")) {
+      singleTouchStartRef.current = null;
+      twoFingerSwipeRef.current = null;
+      return;
     }
-    lastTouchHandledRef.current = Date.now();
-    handleVoiceZoneTap(e.target as HTMLElement | null);
+
+    if (e.touches.length === 2) {
+      const avgX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+      const avgY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+      twoFingerSwipeRef.current = { x: avgX, y: avgY, time: Date.now() };
+      singleTouchStartRef.current = null;
+      lastMultiTouchAtRef.current = Date.now();
+      clearTapSequence();
+      return;
+    }
+
+    if (e.touches.length === 1 && !twoFingerSwipeRef.current) {
+      const t = e.touches[0];
+      singleTouchStartRef.current = {
+        x: t.clientX,
+        y: t.clientY,
+        time: Date.now(),
+      };
+    } else {
+      singleTouchStartRef.current = null;
+    }
   }
 
-  function handleVoiceZoneClick(e: React.MouseEvent<HTMLDivElement>) {
-    if (Date.now() - lastTouchHandledRef.current < 450) return;
-    handleVoiceZoneTap(e.target as HTMLElement | null);
+  function handleMainTouchMove(e: React.TouchEvent<HTMLElement>) {
+    if (e.touches.length === 2 && !twoFingerSwipeRef.current) {
+      const avgX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+      const avgY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+      twoFingerSwipeRef.current = { x: avgX, y: avgY, time: Date.now() };
+      singleTouchStartRef.current = null;
+      lastMultiTouchAtRef.current = Date.now();
+      clearTapSequence();
+    }
+  }
+
+  function handleMainTouchEnd(e: React.TouchEvent<HTMLElement>) {
+    const twoStart = twoFingerSwipeRef.current;
+    if (twoStart) {
+      // Wait until both fingers have lifted or compute midpoint when transitioning down from 2 touches
+      if (e.touches.length === 0) {
+        twoFingerSwipeRef.current = null;
+      }
+      if (e.touches.length <= 1 && e.changedTouches.length >= 1) {
+        const points: Array<{ clientX: number; clientY: number }> = [];
+        for (let i = 0; i < e.changedTouches.length; i += 1) {
+          points.push(e.changedTouches[i]);
+        }
+        for (let i = 0; i < e.touches.length; i += 1) {
+          points.push(e.touches[i]);
+        }
+        const avgX =
+          points.reduce((sum, p) => sum + p.clientX, 0) / points.length;
+        const avgY =
+          points.reduce((sum, p) => sum + p.clientY, 0) / points.length;
+        const dy = twoStart.y - avgY; // positive = swipe UP
+        const dx = Math.abs(avgX - twoStart.x);
+        const dt = Date.now() - twoStart.time;
+
+        if (
+          uiState !== "CAMERA_READY" &&
+          dy > 55 &&
+          dy > dx * 1.15 &&
+          dt < 1200
+        ) {
+          twoFingerSwipeRef.current = null;
+          lastTouchHandledRef.current = Date.now();
+          lastMultiTouchAtRef.current = Date.now();
+          clearTapSequence();
+          void handleCaptureAgain();
+          return;
+        }
+      }
+      lastMultiTouchAtRef.current = Date.now();
+      singleTouchStartRef.current = null;
+      return;
+    }
+
+    const start = singleTouchStartRef.current;
+    singleTouchStartRef.current = null;
+    if (!start || e.changedTouches.length !== 1) {
+      return;
+    }
+
+    // Ignore residual lift from a multi-touch gesture
+    if (Date.now() - lastMultiTouchAtRef.current < 350) {
+      return;
+    }
+
+    const t = e.changedTouches[0];
+    const dy = start.y - t.clientY;
+    const dx = Math.abs(t.clientX - start.x);
+    const dt = Date.now() - start.time;
+
+    // Stationary touch release outside interactive controls counts as a tap
+    if (Math.abs(dy) <= 24 && dx <= 24 && dt < 500) {
+      lastTouchHandledRef.current = Date.now();
+      handleScreenTap(e.target as HTMLElement | null);
+    }
+  }
+
+  function handleMainClick(e: React.MouseEvent<HTMLElement>) {
+    if (Date.now() - lastTouchHandledRef.current < 500) return;
+    handleScreenTap(e.target as HTMLElement | null);
   }
 
   const primaryLabelMap: Record<CameraFirstState, string> = {
@@ -815,7 +1034,8 @@ export function CameraFirstAssistant() {
       cameraStatus === "initializing" ? "STARTING CAMERA…" : "CAPTURE IMAGE",
     IMAGE_CAPTURED: "DETECT OBJECTS",
     ANALYZING: "ANALYZING",
-    SPEAKING: "STOP SPEAKING",
+    SPEAKING: "PAUSE SPEAKING",
+    PAUSED: "CONTINUE SPEAKING",
     RESULT_READY: "CAPTURE AGAIN",
     LISTENING: "LISTENING",
     ERROR: "TRY AGAIN",
@@ -826,7 +1046,8 @@ export function CameraFirstAssistant() {
     IMAGE_CAPTURED:
       "Detect objects. Your image is ready. Double-tap to understand what is in front of you.",
     ANALYZING: "Analyzing your image. Please wait.",
-    SPEAKING: "Stop speaking",
+    SPEAKING: "Pause speaking",
+    PAUSED: "Continue speaking",
     RESULT_READY: "Capture again",
     LISTENING: "Listening. Tap to stop listening.",
     ERROR: "Try again",
@@ -840,11 +1061,12 @@ export function CameraFirstAssistant() {
   const showVoiceStage =
     uiState === "ANALYZING" ||
     uiState === "SPEAKING" ||
+    uiState === "PAUSED" ||
     uiState === "RESULT_READY" ||
     uiState === "LISTENING";
 
   return (
-    <div className="relative flex min-h-dvh flex-col overflow-hidden bg-[var(--lukas-bg)] text-[var(--lukas-text)]">
+    <div className="relative flex min-h-dvh flex-col overflow-hidden overscroll-y-none bg-[var(--lukas-bg)] text-[var(--lukas-text)]">
       <ScreenReaderAnnouncer
         politeAnnouncement={politeAnnouncement}
         assertiveAnnouncement={assertiveAnnouncement}
@@ -909,11 +1131,19 @@ export function CameraFirstAssistant() {
         </button>
       </header>
 
-      {/* Main Single-Focus Interaction Workspace (supports Swipe Up -> Capture Again) */}
+      {/* Main Single-Focus Interaction Workspace (supports Two-Finger Swipe Up -> Capture Again & tap gestures) */}
       <main
         id="main-content"
         onTouchStart={handleMainTouchStart}
+        onTouchMove={handleMainTouchMove}
         onTouchEnd={handleMainTouchEnd}
+        onClick={handleMainClick}
+        style={{
+          touchAction:
+            uiState === "CAMERA_READY" || showTextQuestion
+              ? "manipulation"
+              : "none",
+        }}
         className="relative z-10 mx-auto flex w-full max-w-lg flex-1 flex-col justify-between px-5 pb-6 pt-2"
       >
         {uiState === "CAMERA_READY" ? (
@@ -958,11 +1188,7 @@ export function CameraFirstAssistant() {
               )}
 
               {showVoiceStage && (
-                <div
-                  onTouchEnd={handleVoiceZoneTouchEnd}
-                  onClick={handleVoiceZoneClick}
-                  className="flex w-full flex-col items-center gap-6"
-                >
+                <div className="flex w-full flex-col items-center gap-6">
                   {/* Minimal Siri-inspired Lukas Orb */}
                   <div
                     aria-hidden="true"
@@ -999,7 +1225,9 @@ export function CameraFirstAssistant() {
                       </p>
                     )}
 
-                    {(uiState === "SPEAKING" || uiState === "RESULT_READY") &&
+                    {(uiState === "SPEAKING" ||
+                      uiState === "PAUSED" ||
+                      uiState === "RESULT_READY") &&
                       responseItem && (
                         <div className="space-y-3">
                           <p
@@ -1015,14 +1243,21 @@ export function CameraFirstAssistant() {
                           )}
                           {uiState === "SPEAKING" && (
                             <p className="text-xs font-medium text-[var(--lukas-text-muted)]">
-                              Double-tap anywhere here to stop speaking · Swipe
-                              up for a new photo.
+                              Double-tap to pause · Triple-tap for follow-up
+                              questions · Two-finger swipe up for a new photo.
+                            </p>
+                          )}
+                          {uiState === "PAUSED" && (
+                            <p className="text-xs font-medium text-[var(--lukas-text-muted)]">
+                              Paused · Double-tap to continue · Triple-tap for
+                              follow-up questions · Two-finger swipe up for a
+                              new photo.
                             </p>
                           )}
                           {uiState === "RESULT_READY" && (
                             <p className="text-xs font-medium text-[var(--lukas-text-muted)]">
-                              Tap here to hear it again · Swipe up or press
-                              Capture Again for a new photo.
+                              Tap anywhere to hear it again · Two-finger swipe
+                              up or press Capture Again for a new photo.
                             </p>
                           )}
                         </div>
@@ -1060,7 +1295,7 @@ export function CameraFirstAssistant() {
                     )}
                     <button
                       type="button"
-                      onClick={handleStartFollowUpVoice}
+                      onClick={() => handleStartFollowUpVoice()}
                       className="min-h-[48px] flex-1 rounded-2xl border border-[var(--lukas-border-strong)] bg-[var(--lukas-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--lukas-text)] hover:border-[var(--lukas-primary)]"
                     >
                       Ask a follow-up question
@@ -1121,7 +1356,7 @@ export function CameraFirstAssistant() {
                 aria-busy={uiState === "ANALYZING"}
                 aria-label={primaryAriaLabelMap[uiState]}
                 className={`min-h-[80px] w-full rounded-3xl px-6 py-5 text-xl font-extrabold tracking-wide shadow-md transition active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-70 ${
-                  uiState === "SPEAKING"
+                  uiState === "SPEAKING" || uiState === "PAUSED"
                     ? "bg-[var(--lukas-badge-error-border)] text-white"
                     : "bg-[var(--lukas-primary)] text-[var(--lukas-primary-ink)] hover:bg-[var(--lukas-primary-hover)]"
                 }`}

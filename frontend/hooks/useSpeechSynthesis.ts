@@ -72,6 +72,14 @@ export function useSpeechSynthesis(
   );
 
   const utteranceIdRef = useRef(0);
+  const fullTextRef = useRef("");
+  const baseOffsetRef = useRef(0);
+  const charIndexRef = useRef(0);
+  const resumeIndexRef = useRef(0);
+  const startedAtRef = useRef(0);
+  const accumulatedMsRef = useRef(0);
+  const nativePausedRef = useRef(false);
+  const rateRef = useRef(1.0);
   const [status, setStatus] = useState<SpeechOutputStatus>("idle");
   const [voices, setVoices] = useState<VoiceOption[]>([]);
   const [availableLanguages, setAvailableLanguages] = useState<string[]>([]);
@@ -135,34 +143,23 @@ export function useSpeechSynthesis(
       return;
     }
     utteranceIdRef.current += 1;
+    fullTextRef.current = "";
+    baseOffsetRef.current = 0;
+    charIndexRef.current = 0;
+    resumeIndexRef.current = 0;
+    accumulatedMsRef.current = 0;
+    nativePausedRef.current = false;
     window.speechSynthesis.cancel();
     setStatus("idle");
   }, []);
 
-  const pause = useCallback(() => {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
-      return;
-    }
-    if (window.speechSynthesis.speaking && !window.speechSynthesis.paused) {
-      window.speechSynthesis.pause();
-      setStatus("paused");
-    }
-  }, []);
-
-  const resume = useCallback(() => {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
-      return;
-    }
-    if (window.speechSynthesis.paused) {
-      window.speechSynthesis.resume();
-      setStatus("speaking");
-    }
-  }, []);
-
-  const speak = useCallback(
-    (rawText: string) => {
+  const speakSegment = useCallback(
+    (rawText: string, baseOffset: number, preserveFullText: boolean) => {
       const text = rawText.trim();
-      if (!text) return;
+      if (!text) {
+        setStatus("idle");
+        return;
+      }
 
       if (typeof window === "undefined" || !("speechSynthesis" in window)) {
         setStatus("unsupported");
@@ -174,6 +171,15 @@ export function useSpeechSynthesis(
       const currentId = utteranceIdRef.current;
       window.speechSynthesis.cancel();
       setSpeechError(null);
+
+      if (!preserveFullText) {
+        fullTextRef.current = text;
+        accumulatedMsRef.current = 0;
+      }
+      baseOffsetRef.current = baseOffset;
+      charIndexRef.current = 0;
+      resumeIndexRef.current = baseOffset;
+      nativePausedRef.current = false;
 
       const utterance = new SpeechSynthesisUtterance(text);
       const rawVoices = window.speechSynthesis.getVoices();
@@ -199,7 +205,9 @@ export function useSpeechSynthesis(
         utterance.lang = preferredLanguage || "en-US";
       }
 
-      utterance.rate = Math.min(1.6, Math.max(0.7, speechRate));
+      const clampedRate = Math.min(1.6, Math.max(0.7, speechRate));
+      rateRef.current = clampedRate;
+      utterance.rate = clampedRate;
       utterance.pitch = 1.0;
 
       const utteranceIdRef_local = utteranceIdRef;
@@ -217,7 +225,17 @@ export function useSpeechSynthesis(
 
       utterance.onstart = () => {
         if (utteranceIdRef.current === currentId) {
+          startedAtRef.current = Date.now();
           setStatus("speaking");
+        }
+      };
+
+      utterance.onboundary = (event: SpeechSynthesisEvent) => {
+        if (
+          utteranceIdRef.current === currentId &&
+          typeof event.charIndex === "number"
+        ) {
+          charIndexRef.current = event.charIndex;
         }
       };
 
@@ -229,6 +247,7 @@ export function useSpeechSynthesis(
 
       utterance.onresume = () => {
         if (utteranceIdRef.current === currentId) {
+          startedAtRef.current = Date.now();
           setStatus("speaking");
         }
       };
@@ -247,6 +266,7 @@ export function useSpeechSynthesis(
         }
       };
 
+      startedAtRef.current = Date.now();
       setStatus("speaking");
       try {
         window.speechSynthesis.speak(utterance);
@@ -264,6 +284,83 @@ export function useSpeechSynthesis(
     },
     [preferredLanguage, selectedVoiceURI, speechRate]
   );
+
+  const speak = useCallback(
+    (rawText: string) => {
+      speakSegment(rawText, 0, false);
+    },
+    [speakSegment]
+  );
+
+  const pause = useCallback(() => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+      return;
+    }
+    if (status !== "speaking") return;
+
+    const fullText = fullTextRef.current;
+    const elapsedSinceStart = Math.max(0, Date.now() - startedAtRef.current);
+    const totalElapsedMs = accumulatedMsRef.current + elapsedSinceStart;
+
+    let nextOffset = baseOffsetRef.current + charIndexRef.current;
+    if (charIndexRef.current === 0 && fullText.length > 0) {
+      const estimatedChars = Math.floor(
+        (totalElapsedMs / 1000) * 13 * rateRef.current
+      );
+      nextOffset = Math.min(
+        Math.max(0, fullText.length - 1),
+        baseOffsetRef.current + estimatedChars
+      );
+      // Snap back to start of current word for natural resume
+      while (nextOffset > 0 && !/\s/.test(fullText[nextOffset - 1])) {
+        nextOffset -= 1;
+      }
+    }
+    resumeIndexRef.current = Math.min(fullText.length, Math.max(0, nextOffset));
+    accumulatedMsRef.current = totalElapsedMs;
+
+    const isAndroid =
+      typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
+
+    if (!isAndroid && window.speechSynthesis.speaking) {
+      window.speechSynthesis.pause();
+    }
+
+    if (!isAndroid && window.speechSynthesis.paused) {
+      nativePausedRef.current = true;
+      setStatus("paused");
+      return;
+    }
+
+    // Fallback for Android Chrome / browsers where native SpeechSynthesis.pause() is unreliable
+    nativePausedRef.current = false;
+    utteranceIdRef.current += 1;
+    window.speechSynthesis.cancel();
+    setStatus("paused");
+  }, [status]);
+
+  const resume = useCallback(() => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+      return;
+    }
+    if (status !== "paused") return;
+
+    if (nativePausedRef.current && window.speechSynthesis.paused) {
+      startedAtRef.current = Date.now();
+      window.speechSynthesis.resume();
+      setStatus("speaking");
+      return;
+    }
+
+    const fullText = fullTextRef.current;
+    const offset = resumeIndexRef.current;
+    const remaining = fullText.slice(offset).trim();
+    if (!remaining) {
+      setStatus("idle");
+      return;
+    }
+    speakSegment(remaining, offset, true);
+  }, [speakSegment, status]);
 
   const effectiveStatus: SpeechOutputStatus = isSupported
     ? status

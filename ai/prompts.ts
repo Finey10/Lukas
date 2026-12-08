@@ -118,7 +118,7 @@ export function buildIntentInstruction(
         "Intent: ASK_LUKAS.",
         `User's question: "${question ?? ""}"`,
         "Answer the user's specific question directly in 'answer' using only visual information supported by the supplied image and confirmed detections.",
-        "If the user asks about an object that is not present in the image or cannot be confidently identified, say clearly that it is not visible or cannot be confidently identified—never guess or invent it.",
+        "If the user asks an irrelevant question or asks about something that is not visible in the image or cannot be answered from this photo, clearly state that it is not visible in the current photo and tell the user in 'answer' to swipe up the screen with two fingers to take another photo—never guess or invent details.",
       ].join(" ") + detectionBlock;
   }
 }
