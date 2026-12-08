@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AccessibilityControls } from "@frontend/components/AccessibilityControls";
 import { CameraView } from "@frontend/components/CameraView";
 import { HeaderLogo } from "@frontend/components/HeaderLogo";
+import LiquidEther from "@frontend/components/LiquidEther";
 import { ResponsePanel } from "@frontend/components/ResponsePanel";
 import { ScanButton } from "@frontend/components/ScanButton";
 import { ScreenReaderAnnouncer } from "@frontend/components/ScreenReaderAnnouncer";
@@ -38,6 +39,7 @@ const LOADING_OVERLAY_LABELS: Record<LukasMode, string> = {
 };
 
 const REQUEST_TIMEOUT_MS = 30_000;
+const LIQUID_ETHER_COLORS = ["#5E1921", "#C8AD7F", "#2B1917"];
 
 function blobToDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -428,13 +430,36 @@ export default function HomePage() {
     : "idle";
 
   return (
-    <div className="min-h-dvh bg-[#050A18] text-slate-50">
+    <div className="relative min-h-dvh bg-[#110E0D] text-[#F4EFE6]">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
+        style={{ width: "100%", height: "100%", minHeight: 600 }}
+      >
+        <LiquidEther
+          colors={LIQUID_ETHER_COLORS}
+          mouseForce={20}
+          cursorSize={100}
+          persistence={0.75}
+          autoDemo
+          autoSpeed={0.5}
+          autoIntensity={1.6}
+          intensity={0.65}
+          viscosity={0}
+          resolution={0.5}
+          clickBurst
+          bounceEdges={false}
+          intro
+          lightMode={false}
+        />
+      </div>
+
       <ScreenReaderAnnouncer
         politeAnnouncement={politeAnnouncement}
         assertiveAnnouncement={assertiveAnnouncement}
       />
 
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-4 py-5 sm:px-6 sm:py-8">
+      <div className="relative z-10 mx-auto flex w-full max-w-6xl flex-col gap-5 px-4 py-5 sm:px-6 sm:py-8">
         <HeaderLogo />
 
         <StatusIndicators
@@ -490,7 +515,7 @@ export default function HomePage() {
             >
               <h2
                 id="controls-section-heading"
-                className="text-base font-semibold text-slate-100"
+                className="text-base font-semibold tracking-wide text-[#F4EFE6]"
               >
                 Voice &amp; Vision Controls
               </h2>
@@ -528,9 +553,9 @@ export default function HomePage() {
               {speechInputActionError && (
                 <div
                   role="alert"
-                  className="flex flex-col gap-2.5 rounded-2xl border border-amber-400/60 bg-amber-950/50 p-3.5 text-sm text-amber-100"
+                  className="flex flex-col gap-2.5 rounded-2xl border border-[#C8AD7F]/45 bg-[#5E1921]/45 p-3.5 text-sm text-[#F4EFE6] backdrop-blur-md"
                 >
-                  <p className="font-medium leading-relaxed">
+                  <p className="font-medium leading-relaxed text-[#F4EFE6]">
                     {speechInputActionError}
                   </p>
                   <div className="flex flex-wrap gap-2">
@@ -538,7 +563,7 @@ export default function HomePage() {
                       <button
                         type="button"
                         onClick={handleVoiceAsk}
-                        className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-cyan-400 px-4 py-2 text-sm font-bold text-[#050A18] transition hover:bg-cyan-300 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-white"
+                        className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-[#C8AD7F]/55 bg-[#5E1921] px-4 py-2 text-sm font-semibold text-[#F4EFE6] transition hover:border-[#C8AD7F] hover:bg-[#6D1E27] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#C8AD7F]/60"
                       >
                         Retry Microphone
                       </button>
@@ -546,7 +571,7 @@ export default function HomePage() {
                     <button
                       type="button"
                       onClick={() => speechInput.clearError()}
-                      className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-amber-300/60 px-4 py-2 text-sm font-semibold text-amber-100 transition hover:bg-amber-900/50 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-white"
+                      className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-[#C8AD7F]/30 bg-[#110E0D]/70 px-4 py-2 text-sm font-medium text-[#F4EFE6] transition hover:border-[#C8AD7F] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#C8AD7F]/60"
                     >
                       Dismiss
                     </button>
@@ -558,18 +583,18 @@ export default function HomePage() {
               <form
                 onSubmit={handleQuestionSubmit}
                 aria-label="Review, edit, or type a question for Lukas"
-                className={`rounded-2xl border bg-[#0B142B] p-3.5 ${
+                className={`rounded-2xl border bg-[#1B1614]/92 p-4 shadow-[0_14px_34px_rgba(0,0,0,0.35)] backdrop-blur-md ${
                   isRecognizedDraft
-                    ? "border-cyan-300 shadow-[0_0_20px_rgba(34,211,238,0.16)]"
+                    ? "border-[#C8AD7F] shadow-[0_0_24px_rgba(200,173,127,0.18)]"
                     : preferences.highContrastBorders
-                    ? "border-cyan-300"
-                    : "border-cyan-500/25"
+                    ? "border-2 border-[#D6BE96]"
+                    : "border-[#C8AD7F]/25"
                 }`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <label
                     htmlFor="lukas-question-input"
-                    className="block text-sm font-semibold text-slate-200"
+                    className="block text-sm font-medium text-[#F4EFE6]"
                   >
                     {isListening
                       ? "Listening — speech appears below:"
@@ -582,13 +607,13 @@ export default function HomePage() {
                   </label>
 
                   {isRecognizedDraft && (
-                    <span className="rounded-full border border-cyan-400/50 bg-cyan-500/20 px-2.5 py-0.5 text-xs font-semibold text-cyan-200">
+                    <span className="rounded-full border border-[#C8AD7F] bg-[#C8AD7F] px-2.5 py-0.5 text-xs font-semibold text-[#110E0D]">
                       Ready to Send
                     </span>
                   )}
                 </div>
 
-                <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+                <div className="mt-2.5 flex flex-col gap-2 sm:flex-row">
                   <input
                     id="lukas-question-input"
                     type="text"
@@ -602,7 +627,7 @@ export default function HomePage() {
                     placeholder="Example: Is there a chair ahead?"
                     maxLength={500}
                     disabled={isLoading}
-                    className="min-h-[48px] w-full rounded-xl border border-cyan-500/35 bg-[#050A18] px-3.5 py-2 text-base text-white placeholder:text-slate-400 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-cyan-300 disabled:opacity-50"
+                    className="min-h-[48px] w-full rounded-xl border border-[#C8AD7F]/30 bg-[#110E0D] px-3.5 py-2 text-base text-[#F4EFE6] placeholder:text-[#C2B8A3]/55 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#C8AD7F]/60 disabled:opacity-50"
                   />
 
                   <div className="flex shrink-0 gap-2">
@@ -613,7 +638,7 @@ export default function HomePage() {
                         isListening ||
                         questionDraft.trim().length === 0
                       }
-                      className="min-h-[48px] flex-1 rounded-xl bg-cyan-400 px-5 py-2 text-base font-bold text-[#050A18] transition hover:bg-cyan-300 disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-400 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-white sm:flex-initial"
+                      className="min-h-[48px] flex-1 rounded-xl border border-[#C8AD7F]/55 bg-[#5E1921] px-5 py-2 text-base font-semibold text-[#F4EFE6] transition hover:border-[#C8AD7F] hover:bg-[#6D1E27] disabled:cursor-not-allowed disabled:border-[#C8AD7F]/15 disabled:bg-[#241D1A]/60 disabled:text-[#C2B8A3]/40 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#C8AD7F]/60 sm:flex-initial"
                     >
                       Send Question
                     </button>
@@ -626,7 +651,7 @@ export default function HomePage() {
                           setIsRecognizedDraft(false);
                         }}
                         disabled={isLoading}
-                        className="min-h-[48px] rounded-xl border border-slate-600 bg-[#050A18] px-3.5 py-2 text-sm font-semibold text-slate-200 transition hover:border-slate-400 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-cyan-300"
+                        className="min-h-[48px] rounded-xl border border-[#C8AD7F]/30 bg-[#110E0D] px-3.5 py-2 text-sm font-medium text-[#F4EFE6] transition hover:border-[#C8AD7F] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#C8AD7F]/60"
                       >
                         Clear
                       </button>
@@ -635,7 +660,7 @@ export default function HomePage() {
                 </div>
 
                 {!isCameraReady && !camera.capturedImage && (
-                  <p className="mt-2 text-xs text-slate-300">
+                  <p className="mt-2 text-xs text-[#C2B8A3]">
                     Tip: Start the camera for live capture before scanning or
                     sending a question.
                   </p>

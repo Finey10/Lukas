@@ -1,14 +1,14 @@
 @import "tailwindcss";
 
 :root {
-  --lukas-bg: #050a18;
-  --lukas-surface: #0b142b;
-  --lukas-surface-elevated: #111d3d;
-  --lukas-border: #1e335c;
-  --lukas-cyan: #22d3ee;
-  --lukas-cyan-strong: #06b6d4;
-  --lukas-text: #f8fafc;
-  --lukas-text-muted: #cbd5e1;
+  --lukas-bg: #110e0d;
+  --lukas-surface: #1b1614;
+  --lukas-surface-elevated: #241d1a;
+  --lukas-border: rgba(200, 173, 127, 0.25);
+  --lukas-cyan: #c8ad7f;
+  --lukas-cyan-strong: #5e1921;
+  --lukas-text: #f4efe6;
+  --lukas-text-muted: #c2b8a3;
 }
 
 @layer base {
@@ -47,10 +47,50 @@
   top: 1rem;
   padding: 0.75rem 1.25rem;
   border-radius: 0.75rem;
-  background-color: #22d3ee;
-  color: #050a18;
+  background-color: #c8ad7f;
+  color: #110e0d;
   font-weight: 700;
-  outline: 3px solid #ffffff;
+  outline: 2px solid #f4efe6;
+}
+
+@keyframes lukas-eye-blink {
+  0%,
+  42%,
+  48%,
+  88%,
+  94%,
+  100% {
+    transform: scaleY(1);
+  }
+  45%,
+  91% {
+    transform: scaleY(0.08);
+  }
+}
+
+@keyframes lukas-pupil-glance {
+  0%,
+  20%,
+  100% {
+    transform: translate(0, 0);
+  }
+  30%,
+  40% {
+    transform: translate(-3px, -1px);
+  }
+  58%,
+  72% {
+    transform: translate(3px, 1px);
+  }
+}
+
+.lukas-eye-blink {
+  transform-origin: center;
+  animation: lukas-eye-blink 3.6s ease-in-out infinite;
+}
+
+.lukas-pupil-glance {
+  animation: lukas-pupil-glance 3.6s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

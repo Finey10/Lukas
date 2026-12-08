@@ -1,3 +1,4 @@
+import { BlinkingEyes } from "@frontend/components/BlinkingEyes";
 import type {
   CameraDeviceOption,
   CameraFacingMode,
@@ -67,7 +68,7 @@ export function CameraView({
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <h2
           id="camera-view-heading"
-          className="text-base font-semibold text-slate-100"
+          className="text-base font-semibold tracking-wide text-[#F4EFE6]"
         >
           {hasCapturedPreview ? "Captured Frame Preview" : "Camera Preview"}
         </h2>
@@ -80,11 +81,11 @@ export function CameraView({
               aria-label={`Switch camera. Currently using ${
                 facingMode === "environment" ? "rear" : "front"
               } camera.`}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-cyan-400/50 bg-[#0B142B] px-3.5 py-2 text-sm font-semibold text-cyan-200 transition hover:border-cyan-300 hover:bg-[#111D3D] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-cyan-300"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-[#C8AD7F]/35 bg-[#1B1614]/90 px-3.5 py-2 text-sm font-medium text-[#F4EFE6] backdrop-blur-md transition hover:border-[#C8AD7F] hover:bg-[#241D1A] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#C8AD7F]/60"
             >
               <svg
                 viewBox="0 0 24 24"
-                className="h-4 w-4 text-cyan-400"
+                className="h-4 w-4 text-[#C8AD7F]"
                 fill="none"
                 stroke="currentColor"
                 strokeWidth="2"
@@ -111,10 +112,10 @@ export function CameraView({
             <button
               type="button"
               onClick={onStopCamera}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-rose-400/50 bg-rose-950/40 px-3.5 py-2 text-sm font-semibold text-rose-200 transition hover:border-rose-300 hover:bg-rose-900/50 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-cyan-300"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-[#C8AD7F]/40 bg-[#5E1921] px-3.5 py-2 text-sm font-medium text-[#F4EFE6] transition hover:border-[#C8AD7F] hover:bg-[#6D1E27] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#C8AD7F]/60"
             >
               <span
-                className="h-2.5 w-2.5 rounded-xs bg-rose-400"
+                className="h-2 w-2 rounded-xs bg-[#C8AD7F]"
                 aria-hidden="true"
               />
               <span>Stop Camera</span>
@@ -124,10 +125,10 @@ export function CameraView({
               type="button"
               onClick={onStartCamera}
               disabled={isInitializing}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-cyan-400/60 bg-cyan-500/20 px-3.5 py-2 text-sm font-semibold text-cyan-100 transition hover:bg-cyan-500/30 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-cyan-300"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-[#C8AD7F]/50 bg-[#5E1921] px-3.5 py-2 text-sm font-medium text-[#F4EFE6] transition hover:border-[#C8AD7F] hover:bg-[#6D1E27] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#C8AD7F]/60"
             >
               <span
-                className="h-2.5 w-2.5 rounded-full bg-cyan-300"
+                className="h-2 w-2 rounded-full bg-[#C8AD7F]"
                 aria-hidden="true"
               />
               <span>{isInitializing ? "Starting…" : "Start Camera"}</span>
@@ -138,10 +139,10 @@ export function CameraView({
 
       {/* Camera Source Selector (allows picking Iriun Webcam or phone/USB cameras directly) */}
       {availableCameras.length > 0 && (
-        <div className="flex flex-col gap-1.5 rounded-2xl border border-cyan-500/25 bg-[#0B142B] px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+        <div className="flex flex-col gap-1.5 rounded-2xl border border-[#C8AD7F]/25 bg-[#1B1614]/90 px-3.5 py-2.5 shadow-[0_10px_28px_rgba(0,0,0,0.28)] backdrop-blur-md sm:flex-row sm:items-center sm:justify-between sm:gap-3">
           <label
             htmlFor="lukas-camera-select"
-            className="shrink-0 text-xs font-semibold uppercase tracking-wider text-cyan-300"
+            className="shrink-0 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#C8AD7F]"
           >
             Camera Source
           </label>
@@ -150,7 +151,7 @@ export function CameraView({
             value={selectedDeviceId}
             onChange={(e) => onSelectCamera(e.target.value)}
             disabled={isInitializing || isLoading}
-            className="min-h-[44px] w-full rounded-xl border border-cyan-500/35 bg-[#050A18] px-3 py-2 text-sm text-white focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-cyan-300 disabled:opacity-60"
+            className="min-h-[44px] w-full rounded-xl border border-[#C8AD7F]/30 bg-[#110E0D] px-3 py-2 text-sm font-medium text-[#F4EFE6] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#C8AD7F]/60 disabled:opacity-60"
           >
             {availableCameras.map((cam, index) => (
               <option key={`${cam.deviceId}-${index}`} value={cam.deviceId}>
@@ -163,10 +164,10 @@ export function CameraView({
 
       {/* Viewport Box */}
       <div
-        className={`relative min-h-[280px] aspect-[4/3] w-full overflow-hidden rounded-3xl bg-[#0B142B] shadow-[0_16px_44px_rgba(0,0,0,0.5)] sm:min-h-[340px] lg:min-h-[400px] ${
+        className={`relative min-h-[280px] aspect-[4/3] w-full overflow-hidden rounded-3xl bg-[#1B1614] shadow-[0_24px_60px_rgba(0,0,0,0.55)] sm:min-h-[340px] lg:min-h-[400px] ${
           highContrastBorders
-            ? "border-2 border-cyan-300"
-            : "border-2 border-cyan-500/35"
+            ? "border-2 border-[#D6BE96]"
+            : "border border-[#C8AD7F]/35"
         }`}
         aria-busy={isLoading || isCapturing}
       >
@@ -191,9 +192,9 @@ export function CameraView({
               alt={`Captured camera image, ${capturedImage.width} by ${capturedImage.height} pixels`}
               className="absolute inset-0 h-full w-full object-cover"
             />
-            <div className="pointer-events-none absolute left-4 top-4 inline-flex flex-wrap items-center gap-2 rounded-full border border-cyan-300/60 bg-[#050A18]/85 px-3.5 py-1.5 text-xs font-semibold text-cyan-100 backdrop-blur-xs">
+            <div className="pointer-events-none absolute left-4 top-4 inline-flex flex-wrap items-center gap-2 rounded-full border border-[#C8AD7F]/50 bg-[#110E0D]/80 px-3.5 py-1.5 text-xs font-medium text-[#F4EFE6] backdrop-blur-md">
               <span
-                className="h-2 w-2 rounded-full bg-cyan-300"
+                className="h-2 w-2 rounded-full bg-[#C8AD7F]"
                 aria-hidden="true"
               />
               <span>
@@ -209,16 +210,16 @@ export function CameraView({
           <>
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-4 rounded-2xl border border-cyan-300/25"
+              className="pointer-events-none absolute inset-4 rounded-2xl border border-[#C8AD7F]/20"
             >
-              <span className="absolute -left-0.5 -top-0.5 h-6 w-6 rounded-tl-xl border-l-3 border-t-3 border-cyan-400/70" />
-              <span className="absolute -right-0.5 -top-0.5 h-6 w-6 rounded-tr-xl border-r-3 border-t-3 border-cyan-400/70" />
-              <span className="absolute -bottom-0.5 -left-0.5 h-6 w-6 rounded-bl-xl border-b-3 border-l-3 border-cyan-400/70" />
-              <span className="absolute -bottom-0.5 -right-0.5 h-6 w-6 rounded-br-xl border-b-3 border-r-3 border-cyan-400/70" />
+              <span className="absolute -left-0.5 -top-0.5 h-5 w-5 rounded-tl-xl border-l-2 border-t-2 border-[#C8AD7F]/80" />
+              <span className="absolute -right-0.5 -top-0.5 h-5 w-5 rounded-tr-xl border-r-2 border-t-2 border-[#C8AD7F]/80" />
+              <span className="absolute -bottom-0.5 -left-0.5 h-5 w-5 rounded-bl-xl border-b-2 border-l-2 border-[#C8AD7F]/80" />
+              <span className="absolute -bottom-0.5 -right-0.5 h-5 w-5 rounded-br-xl border-b-2 border-r-2 border-[#C8AD7F]/80" />
             </div>
 
             {!isLoading && (
-              <div className="pointer-events-none absolute left-4 top-4 inline-flex items-center gap-2 rounded-full border border-cyan-400/40 bg-[#050A18]/80 px-3 py-1 text-xs font-semibold text-cyan-200 backdrop-blur-xs">
+              <div className="pointer-events-none absolute left-4 top-4 inline-flex items-center gap-2 rounded-full border border-[#C8AD7F]/45 bg-[#110E0D]/75 px-3 py-1 text-xs font-medium tracking-wide text-[#F4EFE6] backdrop-blur-md">
                 <span
                   className="h-2 w-2 rounded-full bg-emerald-400"
                   aria-hidden="true"
@@ -231,15 +232,15 @@ export function CameraView({
 
         {/* Initializing state */}
         {isInitializing && !hasCapturedPreview && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[#0B142B] p-6 text-center">
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[#1B1614] p-6 text-center">
             <div
-              className="h-11 w-11 animate-spin rounded-full border-4 border-cyan-400/30 border-t-cyan-400"
+              className="h-11 w-11 animate-spin rounded-full border-3 border-[#C8AD7F]/25 border-t-[#C8AD7F]"
               aria-hidden="true"
             />
-            <p className="text-base font-semibold text-white">
+            <p className="text-base font-medium text-[#F4EFE6]">
               Starting camera preview…
             </p>
-            <p className="max-w-sm text-sm text-slate-300">
+            <p className="max-w-sm text-sm text-[#C2B8A3]">
               Please allow camera access if prompted by your browser.
             </p>
           </div>
@@ -247,9 +248,9 @@ export function CameraView({
 
         {/* Stopped state */}
         {isStopped && !hasCapturedPreview && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-[#0B142B] p-6 text-center">
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-[#1B1614] p-6 text-center">
             <div
-              className="flex h-14 w-14 items-center justify-center rounded-2xl border border-cyan-500/40 bg-[#111D3D] text-cyan-300"
+              className="flex h-14 w-14 items-center justify-center rounded-2xl border border-[#C8AD7F]/35 bg-[#110E0D]/80 text-[#C8AD7F]"
               aria-hidden="true"
             >
               <svg
@@ -257,7 +258,7 @@ export function CameraView({
                 className="h-7 w-7"
                 fill="none"
                 stroke="currentColor"
-                strokeWidth="2"
+                strokeWidth="1.8"
               >
                 <path
                   strokeLinecap="round"
@@ -267,8 +268,8 @@ export function CameraView({
               </svg>
             </div>
             <div className="space-y-1">
-              <p className="text-lg font-bold text-white">Camera Paused</p>
-              <p className="max-w-sm text-sm text-slate-300">
+              <p className="text-lg font-semibold text-[#F4EFE6]">Camera Paused</p>
+              <p className="max-w-sm text-sm text-[#C2B8A3]">
                 Your camera stream is stopped. Tap Start Camera whenever you
                 are ready to resume live preview.
               </p>
@@ -276,7 +277,7 @@ export function CameraView({
             <button
               type="button"
               onClick={onStartCamera}
-              className="inline-flex min-h-[52px] items-center justify-center rounded-xl bg-cyan-400 px-6 py-3 text-base font-bold text-[#050A18] transition hover:bg-cyan-300 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-white"
+              className="inline-flex min-h-[52px] items-center justify-center rounded-xl border border-[#C8AD7F]/60 bg-[#5E1921] px-6 py-3 text-base font-semibold text-[#F4EFE6] transition hover:border-[#C8AD7F] hover:bg-[#6D1E27] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#C8AD7F]/60"
             >
               Start Camera
             </button>
@@ -287,10 +288,10 @@ export function CameraView({
         {hasErrorState && !hasCapturedPreview && (
           <div
             role="alert"
-            className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-[#0B142B] p-6 text-center"
+            className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-[#1B1614] p-6 text-center"
           >
             <div
-              className="flex h-14 w-14 items-center justify-center rounded-2xl border border-amber-400/50 bg-amber-950/60 text-amber-300"
+              className="flex h-14 w-14 items-center justify-center rounded-2xl border border-[#C8AD7F]/45 bg-[#5E1921]/45 text-[#C8AD7F]"
               aria-hidden="true"
             >
               <svg
@@ -298,7 +299,7 @@ export function CameraView({
                 className="h-7 w-7"
                 fill="none"
                 stroke="currentColor"
-                strokeWidth="2"
+                strokeWidth="1.8"
               >
                 <path
                   strokeLinecap="round"
@@ -309,10 +310,10 @@ export function CameraView({
             </div>
 
             <div className="space-y-1.5">
-              <p className="text-lg font-bold text-white">
+              <p className="text-lg font-semibold text-[#F4EFE6]">
                 Camera Preview Unavailable
               </p>
-              <p className="max-w-md text-sm leading-relaxed text-slate-200">
+              <p className="max-w-md text-sm leading-relaxed text-[#C2B8A3]">
                 {errorMessage ??
                   "Lukas AI needs camera access to preview your surroundings."}
               </p>
@@ -321,7 +322,7 @@ export function CameraView({
             <button
               type="button"
               onClick={onStartCamera}
-              className="inline-flex min-h-[52px] items-center justify-center rounded-xl bg-cyan-400 px-6 py-3 text-base font-bold text-[#050A18] transition hover:bg-cyan-300 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-white"
+              className="inline-flex min-h-[52px] items-center justify-center rounded-xl border border-[#C8AD7F]/60 bg-[#5E1921] px-6 py-3 text-base font-semibold text-[#F4EFE6] transition hover:border-[#C8AD7F] hover:bg-[#6D1E27] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#C8AD7F]/60"
             >
               Retry Camera Access
             </button>
@@ -330,12 +331,9 @@ export function CameraView({
 
         {/* Loading overlay */}
         {isLoading && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[#050A18]/80 backdrop-blur-xs">
-            <div
-              className="h-12 w-12 animate-spin rounded-full border-4 border-cyan-300/30 border-t-cyan-300"
-              aria-hidden="true"
-            />
-            <p className="rounded-full border border-cyan-400/50 bg-[#0B142B] px-4 py-2 text-sm font-semibold text-cyan-200">
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3.5 bg-[#110E0D]/80 backdrop-blur-md">
+            <BlinkingEyes />
+            <p className="rounded-full border border-[#C8AD7F]/45 bg-[#1B1614]/95 px-4 py-2 text-sm font-medium tracking-wide text-[#F4EFE6]">
               {loadingLabel}
             </p>
           </div>
@@ -349,18 +347,18 @@ export function CameraView({
             type="button"
             onClick={onCaptureImage}
             disabled={!isReady || isCapturing || isLoading}
-            className={`sm:col-span-2 flex min-h-[60px] w-full items-center justify-center gap-3 rounded-2xl border-2 px-5 py-3 text-base font-bold transition focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-cyan-300 disabled:cursor-not-allowed disabled:border-slate-800 disabled:bg-[#0B142B]/60 disabled:text-slate-500 ${
+            className={`sm:col-span-2 flex min-h-[60px] w-full items-center justify-center gap-3 rounded-2xl border px-5 py-3 text-base font-semibold tracking-wide shadow-[0_10px_28px_rgba(0,0,0,0.3)] backdrop-blur-md transition focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#C8AD7F]/60 disabled:cursor-not-allowed disabled:border-[#C8AD7F]/15 disabled:bg-[#1B1614]/50 disabled:text-[#C2B8A3]/40 ${
               highContrastBorders
-                ? "border-cyan-300 bg-[#111D3D] text-cyan-100 hover:bg-[#172852]"
-                : "border-cyan-400/60 bg-[#111D3D] text-cyan-100 hover:border-cyan-300 hover:bg-[#172852]"
+                ? "border-2 border-[#D6BE96] bg-[#1B1614]/90 text-[#F4EFE6] hover:bg-[#241D1A]"
+                : "border-[#C8AD7F]/35 bg-[#1B1614]/90 text-[#F4EFE6] hover:border-[#C8AD7F] hover:bg-[#241D1A]"
             }`}
           >
             <svg
               viewBox="0 0 24 24"
-              className="h-5 w-5 shrink-0 text-cyan-300"
+              className="h-5 w-5 shrink-0 text-[#C8AD7F]"
               fill="none"
               stroke="currentColor"
-              strokeWidth="2.2"
+              strokeWidth="2"
               aria-hidden="true"
             >
               <path
@@ -378,14 +376,14 @@ export function CameraView({
               type="button"
               onClick={onRetakeImage}
               disabled={isLoading}
-              className="flex min-h-[60px] w-full items-center justify-center gap-2.5 rounded-2xl border-2 border-amber-400/70 bg-amber-500/20 px-5 py-3 text-base font-bold text-amber-100 transition hover:bg-amber-500/30 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-cyan-300"
+              className="flex min-h-[60px] w-full items-center justify-center gap-2.5 rounded-2xl border border-[#C8AD7F]/50 bg-[#5E1921] px-5 py-3 text-base font-semibold text-[#F4EFE6] transition hover:border-[#C8AD7F] hover:bg-[#6D1E27] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#C8AD7F]/60"
             >
               <svg
                 viewBox="0 0 24 24"
-                className="h-5 w-5 shrink-0"
+                className="h-5 w-5 shrink-0 text-[#C8AD7F]"
                 fill="none"
                 stroke="currentColor"
-                strokeWidth="2.2"
+                strokeWidth="2"
                 aria-hidden="true"
               >
                 <path
@@ -401,7 +399,7 @@ export function CameraView({
               type="button"
               onClick={onCaptureImage}
               disabled={!isReady || isCapturing || isLoading}
-              className="flex min-h-[60px] w-full items-center justify-center gap-2.5 rounded-2xl border-2 border-cyan-400/50 bg-[#111D3D] px-5 py-3 text-base font-bold text-cyan-100 transition hover:border-cyan-300 hover:bg-[#172852] disabled:cursor-not-allowed disabled:border-slate-800 disabled:text-slate-500 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-cyan-300"
+              className="flex min-h-[60px] w-full items-center justify-center gap-2.5 rounded-2xl border border-[#C8AD7F]/35 bg-[#1B1614]/90 px-5 py-3 text-base font-semibold text-[#F4EFE6] transition hover:border-[#C8AD7F] hover:bg-[#241D1A] disabled:cursor-not-allowed disabled:border-[#C8AD7F]/15 disabled:text-[#C2B8A3]/40 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#C8AD7F]/60"
             >
               <span>
                 {isCapturing ? "Capturing…" : "Capture New Frame"}

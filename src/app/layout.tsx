@@ -1,10 +1,18 @@
 import type { Metadata, Viewport } from "next";
-import { Inter } from "next/font/google";
+import { Cormorant_Garamond, Inter } from "next/font/google";
 import "./globals.css";
 
 const inter = Inter({
   subsets: ["latin"],
   display: "swap",
+  variable: "--font-sans",
+});
+
+const cormorant = Cormorant_Garamond({
+  subsets: ["latin"],
+  weight: ["500", "600", "700"],
+  display: "swap",
+  variable: "--font-serif",
 });
 
 export const metadata: Metadata = {
@@ -16,7 +24,7 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  themeColor: "#050A18",
+  themeColor: "#110E0D",
 };
 
 export default function RootLayout({
@@ -25,8 +33,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={inter.className}>
-      <body className="bg-[#050A18] text-slate-50 antialiased selection:bg-cyan-400 selection:text-[#050A18]">
+    <html lang="en" className={`${inter.className} ${inter.variable} ${cormorant.variable}`}>
+      <body className="bg-[#110E0D] text-[#F4EFE6] antialiased selection:bg-[#C8AD7F] selection:text-[#110E0D]">
         <a href="#action-controls" className="sr-skip-link">
           Skip to voice and scan controls
         </a>

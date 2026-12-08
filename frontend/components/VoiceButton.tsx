@@ -26,19 +26,19 @@ export function VoiceButton({
       disabled={disabled || isThinking || isTranscribing}
       aria-pressed={isListening}
       aria-busy={isThinking || isTranscribing}
-      className={`flex min-h-[72px] w-full items-center gap-3.5 rounded-2xl border-2 px-4 py-3.5 text-left transition active:scale-[0.99] disabled:cursor-not-allowed disabled:border-slate-700 disabled:bg-slate-800/70 disabled:text-slate-400 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-cyan-300 ${
+      className={`flex min-h-[72px] w-full items-center gap-3.5 rounded-2xl border px-4 py-3.5 text-left shadow-[0_10px_28px_rgba(0,0,0,0.3)] backdrop-blur-md transition active:scale-[0.99] disabled:cursor-not-allowed disabled:border-[#C8AD7F]/15 disabled:bg-[#1B1614]/50 disabled:text-[#C2B8A3]/45 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#C8AD7F]/60 ${
         isListening
-          ? "border-cyan-300 bg-cyan-500/25 text-white shadow-[0_0_24px_rgba(34,211,238,0.28)]"
+          ? "border-[#C8AD7F] bg-[#5E1921] text-[#F4EFE6] shadow-[0_0_28px_rgba(200,173,127,0.22)]"
           : highContrastBorders
-          ? "border-cyan-300 bg-[#0B142B] text-white hover:bg-[#111D3D]"
-          : "border-cyan-400/50 bg-[#0B142B] text-white hover:border-cyan-300 hover:bg-[#111D3D]"
+          ? "border-2 border-[#D6BE96] bg-[#1B1614]/90 text-[#F4EFE6] hover:bg-[#241D1A]"
+          : "border-[#C8AD7F]/25 bg-[#1B1614]/90 text-[#F4EFE6] hover:border-[#C8AD7F]/65 hover:bg-[#241D1A]"
       }`}
     >
       <span
-        className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl ${
+        className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border ${
           isListening
-            ? "bg-cyan-400 text-[#050A18]"
-            : "bg-cyan-400/15 text-cyan-300"
+            ? "border-[#C8AD7F]/60 bg-[#110E0D]/55 text-[#C8AD7F]"
+            : "border-[#C8AD7F]/25 bg-[#110E0D]/70 text-[#C8AD7F]"
         }`}
         aria-hidden="true"
       >
@@ -70,7 +70,11 @@ export function VoiceButton({
             ? "Ask Lukas (Voice Unavailable)"
             : "Ask Lukas"}
         </span>
-        <span className="mt-1 block text-xs font-medium leading-snug text-slate-300">
+        <span
+          className={`mt-1 block text-xs font-normal leading-snug ${
+            isListening ? "text-[#F4EFE6]/85" : "text-[#C2B8A3]"
+          }`}
+        >
           {isListening
             ? interimTranscript || "Speak your question clearly now"
             : isTranscribing

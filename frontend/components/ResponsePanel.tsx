@@ -64,25 +64,26 @@ export function ResponsePanel({
     <section
       aria-labelledby="response-panel-heading"
       aria-live="polite"
-      className={`flex flex-col gap-4 rounded-3xl bg-[#0B142B] p-5 shadow-[0_14px_40px_rgba(0,0,0,0.42)] sm:p-6 ${
+      className={`flex flex-col gap-4 rounded-3xl bg-[#1B1614]/92 p-5 shadow-[0_20px_50px_rgba(0,0,0,0.45)] backdrop-blur-md sm:p-6 ${
         highContrastBorders
-          ? "border-2 border-cyan-300"
-          : "border-2 border-cyan-500/35"
+          ? "border-2 border-[#D6BE96]"
+          : "border border-[#C8AD7F]/30"
       }`}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2
           id="response-panel-heading"
-          className="text-base font-bold text-white sm:text-lg"
+          className="text-lg font-semibold tracking-tight text-[#F4EFE6] sm:text-xl"
+          style={{ fontFamily: "var(--font-serif), Georgia, serif" }}
         >
           Scene Description
         </h2>
 
         <div className="flex items-center gap-2">
           {panelState === "loading" && (
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-400/60 bg-sky-500/20 px-3 py-1 text-xs font-semibold text-sky-200">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#C8AD7F]/45 bg-[#5E1921]/70 px-3 py-1 text-xs font-medium text-[#F4EFE6]">
               <span
-                className="h-2 w-2 rounded-full bg-sky-300 animate-pulse"
+                className="h-2 w-2 rounded-full bg-[#C8AD7F] animate-pulse"
                 aria-hidden="true"
               />
               Thinking
@@ -90,9 +91,9 @@ export function ResponsePanel({
           )}
 
           {isSpeaking && (
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/60 bg-emerald-500/20 px-3 py-1 text-xs font-semibold text-emerald-200">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#C8AD7F]/45 bg-[#110E0D]/80 px-3 py-1 text-xs font-medium text-[#F4EFE6]">
               <span
-                className="h-2 w-2 rounded-full bg-emerald-300 animate-pulse"
+                className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse"
                 aria-hidden="true"
               />
               Speaking
@@ -100,7 +101,7 @@ export function ResponsePanel({
           )}
 
           {hasSuccessText && (
-            <span className="rounded-full border border-cyan-500/40 bg-[#111D3D] px-3 py-1 text-xs font-semibold text-cyan-300">
+            <span className="rounded-full border border-[#C8AD7F]/35 bg-[#110E0D]/80 px-3 py-1 text-xs font-medium text-[#C8AD7F]">
               {MODE_LABELS[responseItem.mode]}
               {responseItem.timestamp
                 ? ` · ${formatTime(responseItem.timestamp)}`
@@ -112,12 +113,12 @@ export function ResponsePanel({
 
       {/* Empty State */}
       {panelState === "empty" && (
-        <div className="rounded-2xl border border-dashed border-cyan-500/30 bg-[#050A18]/60 p-4">
-          <p className={`${TEXT_SCALE_CLASSES[textScale]} text-slate-200`}>
+        <div className="rounded-2xl border border-[#C8AD7F]/20 bg-[#110E0D]/60 p-4">
+          <p className={`${TEXT_SCALE_CLASSES[textScale]} text-[#C2B8A3]`}>
             No scene description yet. Capture an image or tap{" "}
-            <strong className="text-white">Scan Surroundings</strong>,{" "}
-            <strong className="text-white">Ask Lukas</strong>, or{" "}
-            <strong className="text-white">Read Text</strong> to hear what your
+            <strong className="font-semibold text-[#F4EFE6]">Scan Surroundings</strong>,{" "}
+            <strong className="font-semibold text-[#F4EFE6]">Ask Lukas</strong>, or{" "}
+            <strong className="font-semibold text-[#F4EFE6]">Read Text</strong> to hear what your
             camera sees.
           </p>
         </div>
@@ -125,8 +126,8 @@ export function ResponsePanel({
 
       {/* Thinking / Loading State */}
       {panelState === "loading" && (
-        <div className="space-y-3 py-1" aria-busy="true">
-          <p className="text-sm font-semibold text-cyan-300">
+        <div className="space-y-3 rounded-2xl border border-[#C8AD7F]/20 bg-[#110E0D]/60 p-4" aria-busy="true">
+          <p className="text-sm font-medium text-[#C8AD7F]">
             {loadingMode === "read_text"
               ? "Thinking… Reading visible text with Lukas AI…"
               : loadingMode === "ask"
@@ -134,9 +135,9 @@ export function ResponsePanel({
               : "Thinking… Analyzing surroundings with Lukas AI…"}
           </p>
           <div className="space-y-2.5" aria-hidden="true">
-            <div className="h-4 w-11/12 animate-pulse rounded-md bg-cyan-400/25" />
-            <div className="h-4 w-5/6 animate-pulse rounded-md bg-cyan-400/20" />
-            <div className="h-4 w-2/3 animate-pulse rounded-md bg-cyan-400/15" />
+            <div className="h-4 w-11/12 animate-pulse rounded-md bg-[#C8AD7F]/20" />
+            <div className="h-4 w-5/6 animate-pulse rounded-md bg-[#C8AD7F]/15" />
+            <div className="h-4 w-2/3 animate-pulse rounded-md bg-[#C8AD7F]/10" />
           </div>
         </div>
       )}
@@ -145,13 +146,13 @@ export function ResponsePanel({
       {panelState === "error" && (
         <div
           role="alert"
-          className="flex flex-col gap-3 rounded-2xl border border-rose-400/60 bg-rose-950/60 p-4 text-rose-100"
+          className="flex flex-col gap-3 rounded-2xl border border-[#C8AD7F]/35 bg-[#5E1921]/35 p-4 text-[#F4EFE6]"
         >
           <div className="space-y-1">
-            <p className="text-base font-bold text-rose-200">
+            <p className="text-base font-semibold text-[#F4EFE6]">
               Unable to Complete Request
             </p>
-            <p className="text-sm leading-relaxed text-rose-100">
+            <p className="text-sm leading-relaxed text-[#C2B8A3]">
               {errorMessage ??
                 "Something went wrong. Please check your permissions or connection and try again."}
             </p>
@@ -161,7 +162,7 @@ export function ResponsePanel({
               <button
                 type="button"
                 onClick={onRetryAction}
-                className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-cyan-400 px-4 py-2 text-sm font-bold text-[#050A18] transition hover:bg-cyan-300 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-white"
+                className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-[#C8AD7F]/50 bg-[#5E1921] px-4 py-2 text-sm font-semibold text-[#F4EFE6] transition hover:border-[#C8AD7F] hover:bg-[#6D1E27] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#C8AD7F]/60"
               >
                 Try Again
               </button>
@@ -170,7 +171,7 @@ export function ResponsePanel({
               <button
                 type="button"
                 onClick={onClearError}
-                className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-rose-300/60 bg-rose-900/50 px-4 py-2 text-sm font-semibold text-white transition hover:bg-rose-800/70 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-white"
+                className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-[#C8AD7F]/30 bg-[#110E0D]/70 px-4 py-2 text-sm font-medium text-[#F4EFE6] transition hover:border-[#C8AD7F] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#C8AD7F]/60"
               >
                 Dismiss
               </button>
@@ -183,32 +184,32 @@ export function ResponsePanel({
       {hasSuccessText && (
         <div className="space-y-3.5">
           {responseItem.question && (
-            <p className="rounded-xl border border-cyan-500/25 bg-[#050A18]/75 px-3.5 py-2.5 text-sm text-cyan-200">
-              <span className="font-semibold text-cyan-300">You asked: </span>
+            <p className="rounded-xl border border-[#C8AD7F]/25 bg-[#110E0D]/65 px-3.5 py-2.5 text-sm text-[#F4EFE6]">
+              <span className="font-semibold text-[#C8AD7F]">You asked: </span>
               “{responseItem.question}”
             </p>
           )}
 
-          <p className={`${TEXT_SCALE_CLASSES[textScale]} font-medium text-white`}>
+          <p className={`${TEXT_SCALE_CLASSES[textScale]} font-normal text-[#F4EFE6]`}>
             {responseItem.description}
           </p>
 
           {responseItem.caution && (
             <div
               role="note"
-              className="rounded-xl border border-amber-400/60 bg-amber-950/55 px-3.5 py-2.5 text-sm leading-relaxed text-amber-100"
+              className="rounded-xl border border-[#C8AD7F]/40 bg-[#5E1921]/30 px-3.5 py-2.5 text-sm leading-relaxed text-[#F4EFE6]"
             >
-              <span className="font-bold text-amber-200">Note: </span>
+              <span className="font-semibold text-[#C8AD7F]">Note: </span>
               {responseItem.caution}
             </div>
           )}
 
           {responseItem.detectedText && responseItem.detectedText.length > 0 && (
-            <div className="rounded-xl border border-cyan-500/30 bg-[#050A18]/75 p-3.5">
-              <p className="text-xs font-bold uppercase tracking-wider text-cyan-300">
+            <div className="rounded-xl border border-[#C8AD7F]/25 bg-[#110E0D]/65 p-3.5">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#C8AD7F]">
                 Detected Text
               </p>
-              <ul className="mt-2 space-y-1 text-sm text-slate-100">
+              <ul className="mt-2 space-y-1 text-sm text-[#F4EFE6]/90">
                 {responseItem.detectedText.map((line, idx) => (
                   <li key={`${idx}-${line}`} className="leading-snug">
                     {line}
@@ -220,7 +221,7 @@ export function ResponsePanel({
 
           {responseItem.objects && responseItem.objects.length > 0 && (
             <div aria-label="Identified objects">
-              <p className="mb-2 text-xs font-bold uppercase tracking-wider text-cyan-300">
+              <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#C8AD7F]">
                 Detected Objects (
                 {responseItem.objects[0]?.source === "yolo"
                   ? "YOLO Grounded"
@@ -231,12 +232,12 @@ export function ResponsePanel({
                 {responseItem.objects.map((obj, idx) => (
                   <span
                     key={`${idx}-${obj.name}-${obj.position}`}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-cyan-400/40 bg-[#111D3D] px-3 py-1 text-xs font-semibold text-slate-100"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[#C8AD7F]/30 bg-[#110E0D]/75 px-3 py-1 text-xs font-medium text-[#F4EFE6]"
                   >
                     <span>{obj.name}</span>
-                    <span className="text-cyan-300">· {obj.position}</span>
+                    <span className="text-[#C8AD7F]">· {obj.position}</span>
                     {obj.source === "yolo" && (
-                      <span className="text-slate-300">
+                      <span className="text-[#C2B8A3]">
                         · {Math.round(obj.confidence * 100)}%
                       </span>
                     )}
@@ -255,10 +256,10 @@ export function ResponsePanel({
           onClick={isSpeaking ? onStopSpeaking : onRepeatResponse}
           disabled={!hasSuccessText || !isSpeechOutputSupported}
           aria-pressed={isSpeaking}
-          className={`flex min-h-[56px] w-full items-center justify-center gap-3 rounded-2xl border px-5 py-3 text-base font-bold transition focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-cyan-300 disabled:cursor-not-allowed disabled:border-slate-800 disabled:bg-[#050A18]/60 disabled:text-slate-500 ${
+          className={`flex min-h-[56px] w-full items-center justify-center gap-3 rounded-2xl border px-5 py-3 text-base font-semibold tracking-wide transition focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#C8AD7F]/60 disabled:cursor-not-allowed disabled:border-[#C8AD7F]/15 disabled:bg-[#110E0D]/45 disabled:text-[#C2B8A3]/40 ${
             isSpeaking
-              ? "border-amber-400/70 bg-amber-500/20 text-amber-100 hover:bg-amber-500/30"
-              : "border-cyan-400/50 bg-[#111D3D] text-cyan-100 hover:border-cyan-300 hover:bg-[#172852]"
+              ? "border-[#C8AD7F]/65 bg-[#5E1921] text-[#F4EFE6] hover:bg-[#6D1E27]"
+              : "border-[#C8AD7F]/40 bg-[#110E0D]/80 text-[#F4EFE6] hover:border-[#C8AD7F] hover:bg-[#241D1A]"
           }`}
         >
           <svg
