@@ -2,11 +2,13 @@ import type {
   CameraStatus,
   MicrophoneStatus,
   VoiceInteractionStage,
+  YoloStatus,
 } from "@backend/types";
 
 interface StatusIndicatorsProps {
   cameraStatus: CameraStatus;
   microphoneStatus: MicrophoneStatus;
+  yoloStatus: YoloStatus;
   interactionStage: VoiceInteractionStage;
   onStartCamera: () => void;
 }
@@ -93,6 +95,29 @@ function getMicrophoneBadge(status: MicrophoneStatus): BadgeStyle {
   }
 }
 
+function getYoloBadge(status: YoloStatus): BadgeStyle {
+  switch (status) {
+    case "ready":
+      return {
+        label: "Vision: YOLO Ready",
+        containerClass: "border-emerald-400/40 bg-emerald-950/50 text-emerald-200",
+        dotClass: "bg-emerald-400",
+      };
+    case "loading":
+      return {
+        label: "Vision: Loading YOLO",
+        containerClass: "border-cyan-400/40 bg-cyan-950/50 text-cyan-200",
+        dotClass: "bg-cyan-400 animate-pulse",
+      };
+    case "error":
+      return {
+        label: "Vision: Groq Fallback",
+        containerClass: "border-amber-400/50 bg-amber-950/60 text-amber-200",
+        dotClass: "bg-amber-400",
+      };
+  }
+}
+
 function getStageBadge(stage: VoiceInteractionStage): BadgeStyle | null {
   switch (stage) {
     case "listening":
@@ -127,11 +152,13 @@ function getStageBadge(stage: VoiceInteractionStage): BadgeStyle | null {
 export function StatusIndicators({
   cameraStatus,
   microphoneStatus,
+  yoloStatus,
   interactionStage,
   onStartCamera,
 }: StatusIndicatorsProps) {
   const camBadge = getCameraBadge(cameraStatus);
   const micBadge = getMicrophoneBadge(microphoneStatus);
+  const yoloBadge = getYoloBadge(yoloStatus);
   const stageBadge = getStageBadge(interactionStage);
   const showStartAction =
     cameraStatus === "stopped" ||
@@ -164,6 +191,17 @@ export function StatusIndicators({
           aria-hidden="true"
         />
         <span>{micBadge.label}</span>
+      </div>
+
+      <div
+        role="status"
+        className={`inline-flex min-h-[40px] items-center gap-2.5 rounded-full border px-3.5 py-1.5 text-sm font-medium ${yoloBadge.containerClass}`}
+      >
+        <span
+          className={`h-2.5 w-2.5 shrink-0 rounded-full ${yoloBadge.dotClass}`}
+          aria-hidden="true"
+        />
+        <span>{yoloBadge.label}</span>
       </div>
 
       {stageBadge && (

@@ -221,7 +221,11 @@ export function ResponsePanel({
           {responseItem.objects && responseItem.objects.length > 0 && (
             <div aria-label="Identified objects">
               <p className="mb-2 text-xs font-bold uppercase tracking-wider text-cyan-300">
-                Visible Objects
+                Detected Objects (
+                {responseItem.objects[0]?.source === "yolo"
+                  ? "YOLO Grounded"
+                  : "Fallback"}
+                )
               </p>
               <div className="flex flex-wrap gap-2">
                 {responseItem.objects.map((obj, idx) => (
@@ -231,6 +235,11 @@ export function ResponsePanel({
                   >
                     <span>{obj.name}</span>
                     <span className="text-cyan-300">· {obj.position}</span>
+                    {obj.source === "yolo" && (
+                      <span className="text-slate-300">
+                        · {Math.round(obj.confidence * 100)}%
+                      </span>
+                    )}
                   </span>
                 ))}
               </div>

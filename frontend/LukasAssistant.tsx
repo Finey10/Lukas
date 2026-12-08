@@ -12,6 +12,7 @@ import { VoiceButton } from "@frontend/components/VoiceButton";
 import { useCamera } from "@frontend/hooks/useCamera";
 import { useSpeechRecognition } from "@frontend/hooks/useSpeechRecognition";
 import { useSpeechSynthesis } from "@frontend/hooks/useSpeechSynthesis";
+import { useYoloDetector } from "@frontend/hooks/useYoloDetector";
 import type {
   AccessibilityPreferences,
   AnalysisIntent,
@@ -66,6 +67,7 @@ export default function HomePage() {
   const camera = useCamera();
   const speechInput = useSpeechRecognition();
   const speechOutput = useSpeechSynthesis();
+  const yolo = useYoloDetector();
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const isRequestInFlightRef = useRef(false);
@@ -219,7 +221,10 @@ export default function HomePage() {
         }, REQUEST_TIMEOUT_MS);
 
         try {
-          const imageDataUrl = await blobToDataUrl(captured.blob);
+          const [imageDataUrl, yoloResult] = await Promise.all([
+            blobToDataUrl(captured.blob),
+            yolo.detectFromBlob(captured.blob),
+          ]);
           const intent = MODE_TO_INTENT[mode];
 
           const response = await fetch("/api/analyze", {
@@ -229,6 +234,8 @@ export default function HomePage() {
               image: imageDataUrl,
               intent,
               question: mode === "ask" ? customQuestion : undefined,
+              yoloUsed: yoloResult.yoloUsed,
+              detections: yoloResult.detections,
             }),
             signal: controller.signal,
           });
@@ -295,7 +302,7 @@ export default function HomePage() {
         isRequestInFlightRef.current = false;
       }
     },
-    [announce, camera, speakIfEnabled, speechInput, speechOutput]
+    [announce, camera, speakIfEnabled, speechInput, speechOutput, yolo]
   );
 
   const handleScanSurroundings = useCallback(() => {
@@ -433,6 +440,7 @@ export default function HomePage() {
         <StatusIndicators
           cameraStatus={camera.status}
           microphoneStatus={speechInput.status}
+          yoloStatus={yolo.status}
           interactionStage={interactionStage}
           onStartCamera={() => void handleStartCamera()}
         />
