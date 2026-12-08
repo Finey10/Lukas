@@ -138,6 +138,12 @@ function getStageBadge(stage: VoiceInteractionStage): BadgeStyle | null {
         containerClass: "border-[#C8AD7F]/50 bg-[#1B1614]/90 text-[#F4EFE6]",
         dotClass: "bg-emerald-400 animate-pulse",
       };
+    case "paused":
+      return {
+        label: "Status: Speech Paused",
+        containerClass: "border-amber-300 bg-amber-500/20 text-amber-100",
+        dotClass: "bg-amber-300",
+      };
     case "error":
       return {
         label: "Status: Attention Needed",

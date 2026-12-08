@@ -113,7 +113,10 @@ interface UseSpeechRecognitionResult {
   clearError: () => void;
 }
 
-export function useSpeechRecognition(): UseSpeechRecognitionResult {
+export function useSpeechRecognition(options?: {
+  lang?: string;
+}): UseSpeechRecognitionResult {
+  const preferredLang = options?.lang?.trim() || "en-US";
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioStreamRef = useRef<MediaStream | null>(null);
@@ -259,7 +262,7 @@ export function useSpeechRecognition(): UseSpeechRecognitionResult {
           if (audioBlob.size < 256) {
             setStatus("error");
             setErrorMessage(
-              "No speech was recorded. Tap Ask Lukas, speak your question, then tap Stop."
+              "No speech was recorded. Activate Talk to Lukas, speak your request, then tap Stop."
             );
             return;
           }
@@ -407,7 +410,7 @@ export function useSpeechRecognition(): UseSpeechRecognitionResult {
       }
 
       const recognition = new RecognitionCtor();
-      recognition.lang = "en-US";
+      recognition.lang = preferredLang;
       recognition.interimResults = true;
       recognition.maxAlternatives = 1;
       // Explicit single-question activation only (never continuous background listening)
@@ -475,7 +478,7 @@ export function useSpeechRecognition(): UseSpeechRecognitionResult {
         if (code === "no-speech") {
           setStatus("error");
           setErrorMessage(
-            "No speech was heard. Tap Ask Lukas to try again or type your question."
+            "No speech was heard. Activate Talk to Lukas to try again, or type your request."
           );
           return;
         }
@@ -500,7 +503,7 @@ export function useSpeechRecognition(): UseSpeechRecognitionResult {
 
         setStatus("error");
         setErrorMessage(
-          "Voice recognition encountered an error. Tap Ask Lukas to retry or type your question."
+          "Voice recognition encountered an error. Try again or use text input."
         );
       };
 
@@ -538,7 +541,7 @@ export function useSpeechRecognition(): UseSpeechRecognitionResult {
         }
       }
     },
-    [cleanupRecorderResources, startAudioRecording]
+    [cleanupRecorderResources, preferredLang, startAudioRecording]
   );
 
   return {

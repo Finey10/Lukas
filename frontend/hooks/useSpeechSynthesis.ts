@@ -9,15 +9,24 @@ import {
 } from "react";
 import type { SpeechOutputStatus, VoiceOption } from "@backend/types";
 
+interface UseSpeechSynthesisOptions {
+  speechRate?: number;
+  language?: string;
+}
+
 interface UseSpeechSynthesisResult {
   status: SpeechOutputStatus;
   isSpeaking: boolean;
+  isPaused: boolean;
   isSupported: boolean;
   voices: VoiceOption[];
+  availableLanguages: string[];
   selectedVoiceURI: string;
   speechError: string | null;
   setSelectedVoiceURI: (voiceURI: string) => void;
   speak: (text: string) => void;
+  pause: () => void;
+  resume: () => void;
   stop: () => void;
   clearSpeechError: () => void;
 }
@@ -51,7 +60,11 @@ function pickDefaultVoice(
   );
 }
 
-export function useSpeechSynthesis(): UseSpeechSynthesisResult {
+export function useSpeechSynthesis(
+  options?: UseSpeechSynthesisOptions
+): UseSpeechSynthesisResult {
+  const speechRate = options?.speechRate ?? 1.0;
+  const preferredLanguage = options?.language ?? "";
   const isSupported = useSyncExternalStore(
     emptySubscribe,
     () => typeof window !== "undefined" && "speechSynthesis" in window,
@@ -61,6 +74,7 @@ export function useSpeechSynthesis(): UseSpeechSynthesisResult {
   const utteranceIdRef = useRef(0);
   const [status, setStatus] = useState<SpeechOutputStatus>("idle");
   const [voices, setVoices] = useState<VoiceOption[]>([]);
+  const [availableLanguages, setAvailableLanguages] = useState<string[]>([]);
   const [selectedVoiceURI, setSelectedVoiceURI] = useState<string>("");
   const [speechError, setSpeechError] = useState<string | null>(null);
 
@@ -82,7 +96,16 @@ export function useSpeechSynthesis(): UseSpeechSynthesisResult {
           });
         }
       }
-      setVoices(Array.from(uniqueMap.values()));
+      const uniqueVoices = Array.from(uniqueMap.values());
+      setVoices(uniqueVoices);
+
+      const langs = Array.from(
+        new Set(uniqueVoices.map((v) => v.lang).filter(Boolean))
+      );
+      if (langs.length === 0 && typeof navigator !== "undefined" && navigator.language) {
+        langs.push(navigator.language);
+      }
+      setAvailableLanguages(langs);
 
       setSelectedVoiceURI((prev) => {
         if (prev && raw.some((v) => v.voiceURI === prev)) {
@@ -116,6 +139,26 @@ export function useSpeechSynthesis(): UseSpeechSynthesisResult {
     setStatus("idle");
   }, []);
 
+  const pause = useCallback(() => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+      return;
+    }
+    if (window.speechSynthesis.speaking && !window.speechSynthesis.paused) {
+      window.speechSynthesis.pause();
+      setStatus("paused");
+    }
+  }, []);
+
+  const resume = useCallback(() => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+      return;
+    }
+    if (window.speechSynthesis.paused) {
+      window.speechSynthesis.resume();
+      setStatus("speaking");
+    }
+  }, []);
+
   const speak = useCallback(
     (rawText: string) => {
       const text = rawText.trim();
@@ -134,20 +177,43 @@ export function useSpeechSynthesis(): UseSpeechSynthesisResult {
 
       const utterance = new SpeechSynthesisUtterance(text);
       const rawVoices = window.speechSynthesis.getVoices();
+      const langFiltered = preferredLanguage
+        ? rawVoices.filter((v) =>
+            v.lang.toLowerCase().startsWith(preferredLanguage.toLowerCase())
+          )
+        : rawVoices;
       const chosenVoice =
         (selectedVoiceURI
           ? rawVoices.find((v) => v.voiceURI === selectedVoiceURI)
-          : undefined) ?? pickDefaultVoice(rawVoices);
+          : undefined) ??
+        pickDefaultVoice(langFiltered.length > 0 ? langFiltered : rawVoices);
 
       if (chosenVoice) {
-        utterance.voice = chosenVoice;
-        utterance.lang = chosenVoice.lang;
+        try {
+          utterance.voice = chosenVoice;
+        } catch {
+          // Ignore non-native voice objects or strict WebIDL voice assignment errors
+        }
+        utterance.lang = chosenVoice.lang || preferredLanguage || "en-US";
       } else {
-        utterance.lang = "en-US";
+        utterance.lang = preferredLanguage || "en-US";
       }
 
-      utterance.rate = 1.0;
+      utterance.rate = Math.min(1.6, Math.max(0.7, speechRate));
       utterance.pitch = 1.0;
+
+      const utteranceIdRef_local = utteranceIdRef;
+      let fallbackTimer: number | null = null;
+
+      const finishSpeaking = () => {
+        if (fallbackTimer !== null) {
+          window.clearTimeout(fallbackTimer);
+          fallbackTimer = null;
+        }
+        if (utteranceIdRef_local.current === currentId) {
+          setStatus("idle");
+        }
+      };
 
       utterance.onstart = () => {
         if (utteranceIdRef.current === currentId) {
@@ -155,13 +221,25 @@ export function useSpeechSynthesis(): UseSpeechSynthesisResult {
         }
       };
 
-      utterance.onend = () => {
+      utterance.onpause = () => {
         if (utteranceIdRef.current === currentId) {
-          setStatus("idle");
+          setStatus("paused");
         }
       };
 
+      utterance.onresume = () => {
+        if (utteranceIdRef.current === currentId) {
+          setStatus("speaking");
+        }
+      };
+
+      utterance.onend = finishSpeaking;
+
       utterance.onerror = (event: SpeechSynthesisErrorEvent) => {
+        if (fallbackTimer !== null) {
+          window.clearTimeout(fallbackTimer);
+          fallbackTimer = null;
+        }
         if (utteranceIdRef.current !== currentId) return;
         setStatus("idle");
         if (event.error !== "canceled" && event.error !== "interrupted") {
@@ -172,14 +250,19 @@ export function useSpeechSynthesis(): UseSpeechSynthesisResult {
       setStatus("speaking");
       try {
         window.speechSynthesis.speak(utterance);
+        // On headless or voiceless environments where onend never fires, settle safely after a brief spoken window
+        if (rawVoices.length === 0) {
+          fallbackTimer = window.setTimeout(finishSpeaking, 3200);
+        }
       } catch {
+        if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
         if (utteranceIdRef.current === currentId) {
           setStatus("idle");
           setSpeechError("Voice synthesis failed to start.");
         }
       }
     },
-    [selectedVoiceURI]
+    [preferredLanguage, selectedVoiceURI, speechRate]
   );
 
   const effectiveStatus: SpeechOutputStatus = isSupported
@@ -189,12 +272,16 @@ export function useSpeechSynthesis(): UseSpeechSynthesisResult {
   return {
     status: effectiveStatus,
     isSpeaking: effectiveStatus === "speaking",
+    isPaused: effectiveStatus === "paused",
     isSupported,
     voices,
+    availableLanguages,
     selectedVoiceURI,
     speechError,
     setSelectedVoiceURI,
     speak,
+    pause,
+    resume,
     stop,
     clearSpeechError,
   };

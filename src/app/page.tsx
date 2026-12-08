@@ -1,5 +1,5 @@
-import LukasAssistant from "@frontend/LukasAssistant";
+import { CameraFirstAssistant } from "@frontend/components/CameraFirstAssistant";
 
 export default function HomePage() {
-  return <LukasAssistant />;
+  return <CameraFirstAssistant />;
 }

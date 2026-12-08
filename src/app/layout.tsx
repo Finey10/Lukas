@@ -16,9 +16,9 @@ const cormorant = Cormorant_Garamond({
 });
 
 export const metadata: Metadata = {
-  title: "Lukas AI — Voice-First Visual Assistance",
+  title: "Lukas — Accessible Campus Companion",
   description:
-    "AI-powered voice-first visual assistance web application designed to help visually impaired users understand their surroundings through camera and voice.",
+    "Blind-first campus accessibility companion helping visually impaired university students discover campus facilities, read college notices, report barriers, and explore surroundings.",
 };
 
 export const viewport: Viewport = {
@@ -33,10 +33,14 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={`${inter.className} ${inter.variable} ${cormorant.variable}`}>
-      <body className="bg-[#110E0D] text-[#F4EFE6] antialiased selection:bg-[#C8AD7F] selection:text-[#110E0D]">
-        <a href="#action-controls" className="sr-skip-link">
-          Skip to voice and scan controls
+    <html
+      lang="en"
+      className={`${inter.className} ${inter.variable} ${cormorant.variable}`}
+      data-theme="light"
+    >
+      <body className="antialiased selection:bg-[#C8AD7F] selection:text-[#110E0D]">
+        <a href="#main-content" className="sr-skip-link">
+          Skip to main content
         </a>
         {children}
       </body>

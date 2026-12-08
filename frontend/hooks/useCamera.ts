@@ -22,6 +22,7 @@ interface UseCameraResult {
   selectCamera: (deviceId: string) => Promise<void>;
   stopCamera: () => void;
   switchCamera: () => Promise<void>;
+  attachStream: () => void;
   captureImage: () => Promise<CapturedImage | null>;
   retakeImage: () => Promise<void>;
 }
@@ -79,13 +80,16 @@ function canvasToJpegBlob(
   });
 }
 
-export function useCamera(): UseCameraResult {
+export function useCamera(options?: { autoStart?: boolean }): UseCameraResult {
+  const autoStart = options?.autoStart ?? false;
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const previewUrlRef = useRef<string | null>(null);
 
-  const [status, setStatus] = useState<CameraStatus>("initializing");
+  const [status, setStatus] = useState<CameraStatus>(
+    autoStart ? "initializing" : "stopped"
+  );
   const [facingMode, setFacingMode] = useState<CameraFacingMode>("environment");
   const [availableCameras, setAvailableCameras] = useState<CameraDeviceOption[]>(
     []
@@ -111,6 +115,20 @@ export function useCamera(): UseCameraResult {
     }
     if (videoRef.current) {
       videoRef.current.srcObject = null;
+    }
+  }, []);
+
+  const attachStream = useCallback(() => {
+    const video = videoRef.current;
+    const stream = streamRef.current;
+    if (!video || !stream) return;
+    if (video.srcObject !== stream) {
+      video.srcObject = stream;
+    }
+    if (video.paused) {
+      void video.play().catch(() => {
+        // Ignore play promise interruptions
+      });
     }
   }, []);
 
@@ -329,17 +347,44 @@ export function useCamera(): UseCameraResult {
 
   useEffect(() => {
     let cancelled = false;
-    const timerId = window.setTimeout(() => {
-      void acquireCamera({ facing: "environment" }, () => cancelled);
-    }, 0);
+    let timerId: number | null = null;
+
+    if (autoStart) {
+      timerId = window.setTimeout(async () => {
+        if (cancelled) return;
+        // Check existing camera permission where supported before requesting stream
+        try {
+          if (navigator.permissions?.query) {
+            const perm = await navigator.permissions.query({
+              name: "camera" as PermissionName,
+            });
+            if (cancelled) return;
+            if (perm.state === "denied") {
+              stopTracks();
+              setStatus("denied");
+              setErrorMessage(
+                "Camera permission was denied. Allow camera access in your browser settings and activate Try Again."
+              );
+              return;
+            }
+          }
+        } catch {
+          // Many mobile browsers throw on permissions.query('camera'); fall through to getUserMedia
+        }
+
+        if (!cancelled) {
+          void acquireCamera({ facing: "environment" }, () => cancelled);
+        }
+      }, 0);
+    }
 
     return () => {
       cancelled = true;
-      window.clearTimeout(timerId);
+      if (timerId !== null) window.clearTimeout(timerId);
       stopTracks();
       revokePreviewUrl();
     };
-  }, [acquireCamera, revokePreviewUrl, stopTracks]);
+  }, [acquireCamera, autoStart, revokePreviewUrl, stopTracks]);
 
   return {
     videoRef,
@@ -355,6 +400,7 @@ export function useCamera(): UseCameraResult {
     selectCamera,
     stopCamera,
     switchCamera,
+    attachStream,
     captureImage,
     retakeImage,
   };
