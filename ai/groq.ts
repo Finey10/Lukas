@@ -27,16 +27,130 @@ const VALID_POSITIONS = new Set<ObjectPosition>([
   "unknown",
 ]);
 
+// Rate limiting: retry a couple of times inside the request budget instead of
+// failing the whole capture. Groq's free tier resets per minute, so a short
+// backoff often succeeds without the student having to capture the photo again.
+const MAX_RATE_LIMIT_RETRIES = 2;
+const MAX_RETRY_WAIT_MS = 4_000;
+const MIN_RETRY_WAIT_MS = 600;
+const DEFAULT_RETRY_WAIT_MS = 1_500;
+
 export class GroqServiceError extends Error {
   readonly code: AnalyzeApiErrorCode;
   readonly status: number;
+  readonly retryAfterMs?: number;
 
-  constructor(message: string, code: AnalyzeApiErrorCode, status: number) {
+  constructor(
+    message: string,
+    code: AnalyzeApiErrorCode,
+    status: number,
+    retryAfterMs?: number
+  ) {
     super(message);
     this.name = "GroqServiceError";
     this.code = code;
     this.status = status;
+    this.retryAfterMs = retryAfterMs;
   }
+}
+
+function isRateLimitError(error: unknown): boolean {
+  if (error instanceof RateLimitError) return true;
+  return error instanceof APIError && error.status === 429;
+}
+
+function parseGroqDuration(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  const unitPattern = /(\d+(?:\.\d+)?)(ms|h|m|s)/gi;
+  let totalMs = 0;
+  let matched = false;
+
+  for (const match of trimmed.matchAll(unitPattern)) {
+    const value = Number(match[1]);
+    if (!Number.isFinite(value)) continue;
+    matched = true;
+    switch (match[2].toLowerCase()) {
+      case "h":
+        totalMs += value * 60 * 60 * 1000;
+        break;
+      case "m":
+        totalMs += value * 60 * 1000;
+        break;
+      case "s":
+        totalMs += value * 1000;
+        break;
+      case "ms":
+        totalMs += value;
+        break;
+    }
+  }
+
+  return matched ? totalMs : null;
+}
+
+/** Reads how long Groq asked us to wait before retrying a rate-limited call. */
+function getRetryAfterMs(error: unknown): number | null {
+  const headers = (error as { headers?: { get?: unknown } } | null)?.headers;
+  if (!headers || typeof headers.get !== "function") return null;
+
+  const readHeader = (name: string): string | null => {
+    try {
+      return (headers.get as (name: string) => string | null).call(headers, name);
+    } catch {
+      return null;
+    }
+  };
+
+  const retryAfter = readHeader("retry-after");
+  if (retryAfter) {
+    const seconds = Number(retryAfter);
+    if (Number.isFinite(seconds) && seconds >= 0) {
+      return Math.round(seconds * 1000);
+    }
+    const parsed = parseGroqDuration(retryAfter);
+    if (parsed !== null) return Math.round(parsed);
+  }
+
+  for (const name of [
+    "x-ratelimit-reset-requests",
+    "x-ratelimit-reset-tokens",
+  ]) {
+    const raw = readHeader(name);
+    if (!raw) continue;
+    const parsed = parseGroqDuration(raw);
+    if (parsed !== null) return Math.round(parsed);
+  }
+
+  return null;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Runs a Groq call, waiting out rate limits before giving up. */
+async function withRateLimitRetry<T>(operation: () => Promise<T>): Promise<T> {
+  let lastError: unknown = null;
+
+  for (let attempt = 0; attempt <= MAX_RATE_LIMIT_RETRIES; attempt += 1) {
+    try {
+      return await operation();
+    } catch (error) {
+      if (!isRateLimitError(error)) throw error;
+      lastError = error;
+
+      if (attempt === MAX_RATE_LIMIT_RETRIES) break;
+
+      const suggested =
+        getRetryAfterMs(error) ?? DEFAULT_RETRY_WAIT_MS * (attempt + 1);
+      const waitMs = Math.min(Math.max(suggested, MIN_RETRY_WAIT_MS), MAX_RETRY_WAIT_MS);
+      await sleep(waitMs);
+    }
+  }
+
+  throw lastError;
 }
 
 function stripJsonCodeFences(raw: string): string {
@@ -170,7 +284,7 @@ export async function analyzeImageWithGroq(params: {
   const client = new Groq({
     apiKey,
     timeout: GROQ_TIMEOUT_MS,
-    maxRetries: 1,
+    maxRetries: 0,
   });
 
   const yoloContext = {
@@ -189,7 +303,10 @@ export async function analyzeImageWithGroq(params: {
   );
 
   try {
-    const completion = await client.chat.completions.create({
+    // maxRetries is 0 on the client: withRateLimitRetry owns the backoff so we
+    // can honour Groq's retry-after header instead of blind exponential waits.
+    const completion = await withRateLimitRetry(() =>
+      client.chat.completions.create({
       model,
       temperature: params.intent === "READ_TEXT" ? 0.1 : 0.2,
       max_completion_tokens: 550,
@@ -215,7 +332,8 @@ export async function analyzeImageWithGroq(params: {
           ],
         },
       ],
-    });
+      })
+    );
 
     const content = completion.choices?.[0]?.message?.content;
     if (typeof content !== "string" || content.trim().length === 0) {
@@ -232,11 +350,12 @@ export async function analyzeImageWithGroq(params: {
       throw error;
     }
 
-    if (error instanceof RateLimitError) {
+    if (isRateLimitError(error)) {
       throw new GroqServiceError(
         "Lukas AI is receiving too many requests right now. Please wait a moment and try again.",
         "RATE_LIMIT_EXCEEDED",
-        429
+        429,
+        getRetryAfterMs(error) ?? undefined
       );
     }
 
@@ -276,7 +395,8 @@ export async function analyzeImageWithGroq(params: {
         throw new GroqServiceError(
           "Lukas AI rate limit reached. Please wait a moment and try again.",
           "RATE_LIMIT_EXCEEDED",
-          429
+          429,
+          getRetryAfterMs(error) ?? undefined
         );
       }
       if (status === 404 || /model/i.test(error.message)) {
@@ -325,16 +445,18 @@ export async function transcribeAudioWithGroq(
   const client = new Groq({
     apiKey,
     timeout: GROQ_TIMEOUT_MS,
-    maxRetries: 1,
+    maxRetries: 0,
   });
 
   try {
-    const transcription = await client.audio.transcriptions.create({
-      model: whisperModel,
-      file: audioFile,
-      language: "en",
-      response_format: "json",
-    });
+    const transcription = await withRateLimitRetry(() =>
+      client.audio.transcriptions.create({
+        model: whisperModel,
+        file: audioFile,
+        language: "en",
+        response_format: "json",
+      })
+    );
 
     const text = transcription.text?.trim() ?? "";
     if (!text) {
@@ -350,11 +472,12 @@ export async function transcribeAudioWithGroq(
     if (error instanceof GroqServiceError) {
       throw error;
     }
-    if (error instanceof RateLimitError) {
+    if (isRateLimitError(error)) {
       throw new GroqServiceError(
         "Speech transcription rate limit reached. Please wait a moment and try again.",
         "RATE_LIMIT_EXCEEDED",
-        429
+        429,
+        getRetryAfterMs(error) ?? undefined
       );
     }
     if (error instanceof APIConnectionTimeoutError) {

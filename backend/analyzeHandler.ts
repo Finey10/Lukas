@@ -47,12 +47,14 @@ function getServerConfidenceThreshold(): number {
 function errorResponse(
   error: string,
   code: AnalyzeApiErrorCode,
-  status: number
+  status: number,
+  retryAfterMs?: number
 ) {
-  return NextResponse.json<AnalyzeApiErrorResponse>(
-    { error, code },
-    { status }
-  );
+  const body: AnalyzeApiErrorResponse = { error, code };
+  if (typeof retryAfterMs === "number" && retryAfterMs > 0) {
+    body.retryAfterMs = retryAfterMs;
+  }
+  return NextResponse.json(body, { status });
 }
 
 function normalizeAndValidateImage(
@@ -253,7 +255,12 @@ export async function POST(request: Request) {
     return NextResponse.json<AnalyzeApiSuccessResponse>(result, { status: 200 });
   } catch (error) {
     if (error instanceof GroqServiceError) {
-      return errorResponse(error.message, error.code, error.status);
+      return errorResponse(
+        error.message,
+        error.code,
+        error.status,
+        error.retryAfterMs
+      );
     }
 
     return errorResponse(

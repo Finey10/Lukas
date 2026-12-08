@@ -22,13 +22,12 @@ import {
   playProcessingSuccessTone,
   triggerHapticFeedback,
 } from "@frontend/lib/audioFeedback";
+import { postAnalyze } from "@frontend/lib/analyzeRequest";
 import { parseVoiceCommand } from "@frontend/lib/voiceCommands";
 import type {
   AccessibilityPreferences,
   AccessibilityReport,
   AnalysisIntent,
-  AnalyzeApiErrorResponse,
-  AnalyzeApiSuccessResponse,
   AnnouncementMessage,
   ExploreStage,
   LukasMode,
@@ -412,32 +411,28 @@ export default function LukasAssistant() {
           yolo.detectFromBlob(blob),
         ]);
 
-        const response = await fetch("/api/analyze", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
+        const result = await postAnalyze(
+          {
             image: imageDataUrl,
             intent: MODE_TO_INTENT[mode],
             question: mode === "ask" ? customQuestion : undefined,
             yoloUsed: yoloResult.yoloUsed,
             detections: yoloResult.detections,
-          }),
-          signal: controller.signal,
-        });
+          },
+          controller.signal,
+          (retryInMs) => {
+            const seconds = Math.max(1, Math.ceil(retryInMs / 1000));
+            const waitMessage = `Lukas is busy right now. Trying again in ${seconds} second${
+              seconds === 1 ? "" : "s"
+            }.`;
+            announce(waitMessage, "polite");
+            speakIfAutoEnabled(waitMessage);
+          }
+        );
 
-        let payload:
-          | AnalyzeApiSuccessResponse
-          | AnalyzeApiErrorResponse
-          | null = null;
-        try {
-          payload = (await response.json()) as
-            | AnalyzeApiSuccessResponse
-            | AnalyzeApiErrorResponse;
-        } catch {
-          payload = null;
-        }
+        const payload = result.payload;
 
-        if (!response.ok || !payload || "error" in payload) {
+        if (!result.ok || !payload || "error" in payload) {
           const message =
             payload && "error" in payload
               ? payload.error

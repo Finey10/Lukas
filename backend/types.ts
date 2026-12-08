@@ -43,6 +43,8 @@ export type AnalyzeApiErrorCode =
 export interface AnalyzeApiErrorResponse {
   error: string;
   code: AnalyzeApiErrorCode;
+  /** How long the AI provider asked us to wait before retrying (ms). */
+  retryAfterMs?: number;
 }
 
 // --- Campus Intelligence System ---

@@ -13,6 +13,7 @@ import { useCamera } from "@frontend/hooks/useCamera";
 import { useSpeechRecognition } from "@frontend/hooks/useSpeechRecognition";
 import { useSpeechSynthesis } from "@frontend/hooks/useSpeechSynthesis";
 import { useYoloDetector } from "@frontend/hooks/useYoloDetector";
+import { postAnalyze } from "@frontend/lib/analyzeRequest";
 import {
   playErrorTone,
   playProcessingStartTone,
@@ -21,8 +22,6 @@ import {
 } from "@frontend/lib/audioFeedback";
 import type {
   AnalysisIntent,
-  AnalyzeApiErrorResponse,
-  AnalyzeApiSuccessResponse,
   AnnouncementMessage,
   CampusAskResponse,
   DetectedObject,
@@ -41,6 +40,7 @@ type CameraFirstState =
 
 interface CameraFirstPrefs {
   autoSpeak: boolean;
+  autoListenAfterSpeech: boolean;
   screenReaderSafe: boolean;
   speechRate: number;
   theme: "dark" | "light";
@@ -51,6 +51,7 @@ const REQUEST_TIMEOUT_MS = 30_000;
 
 const DEFAULT_PREFS: CameraFirstPrefs = {
   autoSpeak: true,
+  autoListenAfterSpeech: true,
   screenReaderSafe: false,
   speechRate: 1.0,
   theme: "dark",
@@ -132,6 +133,12 @@ export function CameraFirstAssistant() {
   const lastFailedActionRef = useRef<"camera" | "detect" | "followup">("camera");
   const lastQuestionRef = useRef<string>("");
   const wasSpeakingRef = useRef(false);
+  const autoListenItemIdRef = useRef<string | null>(null);
+  const swipeStartRef = useRef<{ x: number; y: number; time: number } | null>(
+    null
+  );
+  const lastVoiceZoneTapRef = useRef<number>(0);
+  const lastTouchHandledRef = useRef<number>(0);
   const primaryButtonRef = useRef<HTMLButtonElement | null>(null);
 
   const announce = useCallback(
@@ -160,6 +167,7 @@ export function CameraFirstAssistant() {
           const parsed = JSON.parse(raw) as Partial<CameraFirstPrefs>;
           setPrefs({
             autoSpeak: parsed.autoSpeak ?? true,
+            autoListenAfterSpeech: parsed.autoListenAfterSpeech ?? true,
             screenReaderSafe: parsed.screenReaderSafe ?? false,
             speechRate:
               typeof parsed.speechRate === "number" ? parsed.speechRate : 1.0,
@@ -246,27 +254,6 @@ export function CameraFirstAssistant() {
     },
     [prefs.autoSpeak, prefs.screenReaderSafe, speechOutput]
   );
-
-  // Automatically transition from SPEAKING -> RESULT_READY when TTS finishes
-  useEffect(() => {
-    if (uiState === "SPEAKING") {
-      if (speechOutput.isSpeaking) {
-        wasSpeakingRef.current = true;
-      } else if (wasSpeakingRef.current) {
-        wasSpeakingRef.current = false;
-        const timer = window.setTimeout(() => {
-          setUiState("RESULT_READY");
-          const prompt =
-            "Would you like to capture another image or ask me a question?";
-          setStatusPrompt(prompt);
-          announce(prompt, "polite");
-        }, 0);
-        return () => window.clearTimeout(timer);
-      }
-    } else {
-      wasSpeakingRef.current = false;
-    }
-  }, [announce, speechOutput.isSpeaking, uiState]);
 
   const speakAnalysisAndTransition = useCallback(
     (item: LukasResponseItem) => {
@@ -370,26 +357,30 @@ export function CameraFirstAssistant() {
         const intent: AnalysisIntent =
           mode === "ask" ? "ASK_LUKAS" : "SCAN_SURROUNDINGS";
 
-        const res = await fetch("/api/analyze", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
+        const result = await postAnalyze(
+          {
             image: cachedImageDataUrlRef.current,
             intent,
             question: mode === "ask" ? questionText : undefined,
             yoloUsed: cachedDetectionsRef.current.yoloUsed,
             detections: cachedDetectionsRef.current.detections,
-          }),
-          signal: controller.signal,
-        });
+          },
+          controller.signal,
+          (retryInMs) => {
+            const seconds = Math.max(1, Math.ceil(retryInMs / 1000));
+            const waitPromptText = `Lukas is busy right now. Trying again in ${seconds} second${
+              seconds === 1 ? "" : "s"
+            }.`;
+            setStatusPrompt(waitPromptText);
+            announce(waitPromptText, "polite");
+          }
+        );
 
-        const payload = (await res.json()) as
-          | AnalyzeApiSuccessResponse
-          | AnalyzeApiErrorResponse;
+        const payload = result.payload;
 
-        if (!res.ok || "error" in payload) {
+        if (!result.ok || !payload || "error" in payload) {
           const msg =
-            "error" in payload
+            payload && "error" in payload
               ? payload.error
               : "Unable to analyze the image right now. Please try again.";
           setErrorMsg(msg);
@@ -508,15 +499,29 @@ export function CameraFirstAssistant() {
     wasSpeakingRef.current = false;
     speechOutput.stop();
     triggerHapticFeedback(true, 20);
-    const prompt = "Would you like to capture another image or ask me a question?";
+    const prompt = "Speech stopped. Tap again to listen, swipe up for a new photo, or ask a question.";
     setUiState("RESULT_READY");
     setStatusPrompt(prompt);
     announce(prompt, "polite");
     window.setTimeout(() => primaryButtonRef.current?.focus(), 60);
   }, [announce, speechOutput]);
 
+  const handleSpeakAgain = useCallback(() => {
+    if (!responseItem) return;
+    if (!speechOutput.isSupported) return;
+    const spoken = buildSpokenText(responseItem);
+    triggerHapticFeedback(true, 20);
+    wasSpeakingRef.current = true;
+    autoListenItemIdRef.current = null;
+    setUiState("SPEAKING");
+    setStatusPrompt(spoken);
+    announce(spoken, "polite");
+    speechOutput.speak(spoken);
+  }, [announce, responseItem, speechOutput]);
+
   const handleCaptureAgain = useCallback(async () => {
     wasSpeakingRef.current = false;
+    autoListenItemIdRef.current = null;
     speechOutput.stop();
     speechInput.stopListening();
     triggerHapticFeedback(true, 30);
@@ -616,6 +621,47 @@ export function CameraFirstAssistant() {
     uiState,
   ]);
 
+  // Automatically transition from SPEAKING -> hands-free LISTENING (or RESULT_READY) when speech finishes naturally
+  useEffect(() => {
+    if (uiState === "SPEAKING") {
+      if (speechOutput.isSpeaking) {
+        wasSpeakingRef.current = true;
+      } else if (wasSpeakingRef.current) {
+        wasSpeakingRef.current = false;
+        const itemId = responseItem?.id ?? "current";
+        const timer = window.setTimeout(() => {
+          if (
+            prefs.autoListenAfterSpeech &&
+            !prefs.screenReaderSafe &&
+            speechInput.isSupported &&
+            autoListenItemIdRef.current !== itemId
+          ) {
+            autoListenItemIdRef.current = itemId;
+            handleStartFollowUpVoice();
+          } else {
+            setUiState("RESULT_READY");
+            const prompt =
+              "Would you like to capture another image or ask me a question?";
+            setStatusPrompt(prompt);
+            announce(prompt, "polite");
+          }
+        }, 0);
+        return () => window.clearTimeout(timer);
+      }
+    } else {
+      wasSpeakingRef.current = false;
+    }
+  }, [
+    announce,
+    handleStartFollowUpVoice,
+    prefs.autoListenAfterSpeech,
+    prefs.screenReaderSafe,
+    responseItem?.id,
+    speechInput.isSupported,
+    speechOutput.isSpeaking,
+    uiState,
+  ]);
+
   // If speech recognition hits permission denied / error while LISTENING, surface cleanly
   useEffect(() => {
     if (
@@ -694,6 +740,74 @@ export function CameraFirstAssistant() {
     if (!trimmed) return;
     setQuestionDraft("");
     void handleSpokenOrTypedFollowUp(trimmed);
+  }
+
+  function handleMainTouchStart(e: React.TouchEvent<HTMLElement>) {
+    if (e.touches.length !== 1) {
+      swipeStartRef.current = null;
+      return;
+    }
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("input, textarea, select")) {
+      swipeStartRef.current = null;
+      return;
+    }
+    const t = e.touches[0];
+    swipeStartRef.current = { x: t.clientX, y: t.clientY, time: Date.now() };
+  }
+
+  function handleMainTouchEnd(e: React.TouchEvent<HTMLElement>) {
+    const start = swipeStartRef.current;
+    swipeStartRef.current = null;
+    if (!start || e.changedTouches.length !== 1 || uiState === "CAMERA_READY") {
+      return;
+    }
+    const t = e.changedTouches[0];
+    const dy = start.y - t.clientY; // positive = swipe UP
+    const dx = Math.abs(t.clientX - start.x);
+    const dt = Date.now() - start.time;
+
+    if (dy > 70 && dx < 60 && dt < 700) {
+      lastTouchHandledRef.current = Date.now();
+      void handleCaptureAgain();
+    }
+  }
+
+  function handleVoiceZoneTap(target: HTMLElement | null) {
+    if (target?.closest("button, input, textarea, select, a")) return;
+
+    const now = Date.now();
+    if (uiState === "SPEAKING") {
+      if (now - lastVoiceZoneTapRef.current <= 360) {
+        lastVoiceZoneTapRef.current = 0;
+        handleStopSpeaking();
+      } else {
+        lastVoiceZoneTapRef.current = now;
+      }
+      return;
+    }
+
+    if (uiState === "RESULT_READY" && responseItem) {
+      lastVoiceZoneTapRef.current = 0;
+      handleSpeakAgain();
+    }
+  }
+
+  function handleVoiceZoneTouchEnd(e: React.TouchEvent<HTMLDivElement>) {
+    if (e.changedTouches.length !== 1) return;
+    // Ignore if user just completed a swipe gesture
+    const start = swipeStartRef.current;
+    if (start) {
+      const dy = Math.abs(start.y - e.changedTouches[0].clientY);
+      if (dy > 25) return;
+    }
+    lastTouchHandledRef.current = Date.now();
+    handleVoiceZoneTap(e.target as HTMLElement | null);
+  }
+
+  function handleVoiceZoneClick(e: React.MouseEvent<HTMLDivElement>) {
+    if (Date.now() - lastTouchHandledRef.current < 450) return;
+    handleVoiceZoneTap(e.target as HTMLElement | null);
   }
 
   const primaryLabelMap: Record<CameraFirstState, string> = {
@@ -795,9 +909,11 @@ export function CameraFirstAssistant() {
         </button>
       </header>
 
-      {/* Main Single-Focus Interaction Workspace */}
+      {/* Main Single-Focus Interaction Workspace (supports Swipe Up -> Capture Again) */}
       <main
         id="main-content"
+        onTouchStart={handleMainTouchStart}
+        onTouchEnd={handleMainTouchEnd}
         className="relative z-10 mx-auto flex w-full max-w-lg flex-1 flex-col justify-between px-5 pb-6 pt-2"
       >
         {uiState === "CAMERA_READY" ? (
@@ -842,7 +958,11 @@ export function CameraFirstAssistant() {
               )}
 
               {showVoiceStage && (
-                <div className="flex w-full flex-col items-center gap-6">
+                <div
+                  onTouchEnd={handleVoiceZoneTouchEnd}
+                  onClick={handleVoiceZoneClick}
+                  className="flex w-full flex-col items-center gap-6"
+                >
                   {/* Minimal Siri-inspired Lukas Orb */}
                   <div
                     aria-hidden="true"
@@ -893,10 +1013,16 @@ export function CameraFirstAssistant() {
                               Note: {responseItem.caution}
                             </p>
                           )}
+                          {uiState === "SPEAKING" && (
+                            <p className="text-xs font-medium text-[var(--lukas-text-muted)]">
+                              Double-tap anywhere here to stop speaking · Swipe
+                              up for a new photo.
+                            </p>
+                          )}
                           {uiState === "RESULT_READY" && (
                             <p className="text-xs font-medium text-[var(--lukas-text-muted)]">
-                              Would you like to capture another image or ask me
-                              a question?
+                              Tap here to hear it again · Swipe up or press
+                              Capture Again for a new photo.
                             </p>
                           )}
                         </div>
@@ -923,6 +1049,15 @@ export function CameraFirstAssistant() {
               {uiState === "RESULT_READY" && (
                 <div className="flex flex-col gap-2">
                   <div className="flex flex-wrap gap-2">
+                    {responseItem && speechOutput.isSupported && (
+                      <button
+                        type="button"
+                        onClick={handleSpeakAgain}
+                        className="min-h-[48px] rounded-2xl border border-[var(--lukas-primary)] bg-[var(--lukas-primary-soft)] px-4 py-2.5 text-sm font-bold text-[var(--lukas-text)]"
+                      >
+                        Speak again
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={handleStartFollowUpVoice}
@@ -1031,6 +1166,23 @@ export function CameraFirstAssistant() {
               <span>Automatic spoken descriptions</span>
               <span className="font-bold text-[var(--lukas-primary)]">
                 {prefs.autoSpeak ? "ON" : "OFF"}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                setPrefs((p) => ({
+                  ...p,
+                  autoListenAfterSpeech: !p.autoListenAfterSpeech,
+                }))
+              }
+              aria-pressed={prefs.autoListenAfterSpeech}
+              className="flex min-h-[52px] items-center justify-between gap-3 rounded-2xl border border-[var(--lukas-border)] bg-[var(--lukas-surface-muted)] px-4 py-3 text-left text-sm font-semibold"
+            >
+              <span>Hands-free listen right after Lukas finishes speaking</span>
+              <span className="shrink-0 font-bold text-[var(--lukas-primary)]">
+                {prefs.autoListenAfterSpeech ? "ON" : "OFF"}
               </span>
             </button>
 
