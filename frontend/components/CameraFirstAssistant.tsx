@@ -58,12 +58,8 @@ const DEFAULT_PREFS: CameraFirstPrefs = {
   theme: "dark",
 };
 
-const CAMPUS_KEYWORDS =
-  /\b(library|exam|examination|office|department|cse|block|washroom|restroom|toilet|bathroom|lift|elevator|ramp|seminar|auditorium|canteen|hostel|campus|reception|admin|registrar|facility|facilities)\b/i;
-
-function isCampusSpecificQuestion(text: string): boolean {
-  return CAMPUS_KEYWORDS.test(text);
-}
+const CAMPUS_MODE_ON_PATTERN = /\bcampus\s+mode\s+on\b/i;
+const CAMPUS_MODE_OFF_PATTERN = /\b(?:campus\s+mode\s+off|camera\s+mode)\b/i;
 
 function blobToDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -117,6 +113,7 @@ export function CameraFirstAssistant() {
   const [showTextQuestion, setShowTextQuestion] = useState(false);
   const [questionDraft, setQuestionDraft] = useState("");
   const [showSettings, setShowSettings] = useState(false);
+  const [campusMode, setCampusMode] = useState(false);
 
   const [politeAnnouncement, setPoliteAnnouncement] =
     useState<AnnouncementMessage | null>(null);
@@ -319,7 +316,7 @@ export function CameraFirstAssistant() {
     setErrorMsg(null);
 
     const readyPrompt =
-      "Image captured. Your image is ready. Activate Detect Objects to understand what's in front of you.";
+      "Image captured. Tap anywhere to detect objects.";
     setStatusPrompt(readyPrompt);
     setUiState("IMAGE_CAPTURED");
     playProcessingSuccessTone(true);
@@ -602,6 +599,7 @@ export function CameraFirstAssistant() {
     setErrorMsg(null);
     setQuestionDraft("");
     setShowTextQuestion(false);
+    setCampusMode(false);
     setUiState("CAMERA_READY");
     setStatusPrompt("Camera is ready. Capture when you're ready.");
 
@@ -638,7 +636,31 @@ export function CameraFirstAssistant() {
         return;
       }
 
-      if (isCampusSpecificQuestion(cleaned)) {
+      if (CAMPUS_MODE_ON_PATTERN.test(cleaned)) {
+        setCampusMode(true);
+        const promptItem: LukasResponseItem = {
+          id: `campus-mode-${Date.now()}`,
+          mode: "ask",
+          description: "Where would you like to go?",
+          timestamp: new Date().toISOString(),
+        };
+        speakAnalysisAndTransition(promptItem);
+        return;
+      }
+
+      if (CAMPUS_MODE_OFF_PATTERN.test(cleaned)) {
+        setCampusMode(false);
+        const promptItem: LukasResponseItem = {
+          id: `camera-mode-${Date.now()}`,
+          mode: "ask",
+          description: "Campus mode off. Focusing on the camera.",
+          timestamp: new Date().toISOString(),
+        };
+        speakAnalysisAndTransition(promptItem);
+        return;
+      }
+
+      if (campusMode) {
         await runCampusQuestion(cleaned);
         return;
       }
@@ -646,15 +668,24 @@ export function CameraFirstAssistant() {
       if (capturedImage) {
         await runVisionAnalysis("ask", cleaned);
       } else {
-        await runCampusQuestion(cleaned);
+        const promptItem: LukasResponseItem = {
+          id: `need-photo-${Date.now()}`,
+          mode: "ask",
+          description:
+            "Please capture a photo first, or say campus mode on for campus directions.",
+          timestamp: new Date().toISOString(),
+        };
+        speakAnalysisAndTransition(promptItem);
       }
     },
     [
+      campusMode,
       capturedImage,
       handleCaptureAgain,
       handleStopSpeaking,
       runCampusQuestion,
       runVisionAnalysis,
+      speakAnalysisAndTransition,
     ]
   );
 
@@ -874,10 +905,28 @@ export function CameraFirstAssistant() {
     handleStartFollowUpVoice(150);
   }
 
+  function isIgnoredGestureTarget(target: HTMLElement | null): boolean {
+    if (!target) return false;
+    if (target.closest("[role='dialog'], header, input, textarea, select, a")) {
+      return true;
+    }
+    const button = target.closest("button");
+    if (button && button.dataset.gesturePassthrough !== "true") {
+      return true;
+    }
+    return false;
+  }
+
   function handleScreenTap(target: HTMLElement | null) {
-    if (target?.closest("button, input, textarea, select, a")) return;
+    if (isIgnoredGestureTarget(target)) return;
 
     const now = Date.now();
+
+    if (uiState === "IMAGE_CAPTURED") {
+      clearTapSequence();
+      void runVisionAnalysis("scan");
+      return;
+    }
 
     if (uiState === "SPEAKING" || uiState === "PAUSED") {
       tapCountRef.current += 1;
@@ -905,22 +954,41 @@ export function CameraFirstAssistant() {
             handleContinueSpeaking();
           }
         }
-      }, 340);
+      }, 420);
       return;
     }
 
-    if (uiState === "RESULT_READY" && responseItem) {
+    if (uiState === "RESULT_READY") {
       if (now - lastStoppedAtRef.current < 420) {
         return;
       }
-      clearTapSequence();
-      handleSpeakAgain();
+      tapCountRef.current += 1;
+
+      if (tapCountRef.current >= 3) {
+        clearTapSequence();
+        handleStartFollowUpVoice();
+        return;
+      }
+
+      if (tapCommitTimerRef.current !== null) {
+        window.clearTimeout(tapCommitTimerRef.current);
+      }
+
+      tapCommitTimerRef.current = window.setTimeout(() => {
+        const committedCount = tapCountRef.current;
+        tapCountRef.current = 0;
+        tapCommitTimerRef.current = null;
+
+        if ((committedCount === 1 || committedCount === 2) && responseItem) {
+          handleSpeakAgain();
+        }
+      }, 420);
     }
   }
 
   function handleMainTouchStart(e: React.TouchEvent<HTMLElement>) {
     const target = e.target as HTMLElement | null;
-    if (target?.closest("input, textarea, select")) {
+    if (target?.closest("[role='dialog'], header, input, textarea, select")) {
       singleTouchStartRef.current = null;
       twoFingerSwipeRef.current = null;
       return;
@@ -1017,8 +1085,8 @@ export function CameraFirstAssistant() {
     const dx = Math.abs(t.clientX - start.x);
     const dt = Date.now() - start.time;
 
-    // Stationary touch release outside interactive controls counts as a tap
-    if (Math.abs(dy) <= 24 && dx <= 24 && dt < 500) {
+    // Stationary touch release counts as a tap (tolerant for eyes-free multi-taps)
+    if (Math.abs(dy) <= 45 && dx <= 45 && dt < 650) {
       lastTouchHandledRef.current = Date.now();
       handleScreenTap(e.target as HTMLElement | null);
     }
@@ -1066,7 +1134,19 @@ export function CameraFirstAssistant() {
     uiState === "LISTENING";
 
   return (
-    <div className="relative flex min-h-dvh flex-col overflow-hidden overscroll-y-none bg-[var(--lukas-bg)] text-[var(--lukas-text)]">
+    <div
+      onTouchStart={handleMainTouchStart}
+      onTouchMove={handleMainTouchMove}
+      onTouchEnd={handleMainTouchEnd}
+      onClick={handleMainClick}
+      style={{
+        touchAction:
+          uiState === "CAMERA_READY" || showTextQuestion || showSettings
+            ? "manipulation"
+            : "none",
+      }}
+      className="relative flex min-h-dvh flex-col overflow-hidden overscroll-y-none bg-[var(--lukas-bg)] text-[var(--lukas-text)]"
+    >
       <ScreenReaderAnnouncer
         politeAnnouncement={politeAnnouncement}
         assertiveAnnouncement={assertiveAnnouncement}
@@ -1131,19 +1211,9 @@ export function CameraFirstAssistant() {
         </button>
       </header>
 
-      {/* Main Single-Focus Interaction Workspace (supports Two-Finger Swipe Up -> Capture Again & tap gestures) */}
+      {/* Main Single-Focus Interaction Workspace */}
       <main
         id="main-content"
-        onTouchStart={handleMainTouchStart}
-        onTouchMove={handleMainTouchMove}
-        onTouchEnd={handleMainTouchEnd}
-        onClick={handleMainClick}
-        style={{
-          touchAction:
-            uiState === "CAMERA_READY" || showTextQuestion
-              ? "manipulation"
-              : "none",
-        }}
         className="relative z-10 mx-auto flex w-full max-w-lg flex-1 flex-col justify-between px-5 pb-6 pt-2"
       >
         {uiState === "CAMERA_READY" ? (
@@ -1181,8 +1251,8 @@ export function CameraFirstAssistant() {
                 <div className="rounded-3xl bg-black/60 px-6 py-5 text-white backdrop-blur-md">
                   <p className="text-xl font-bold">Image Captured</p>
                   <p className="mt-1.5 text-sm text-white/90">
-                    Your image is ready. Activate Detect Objects to understand
-                    what&apos;s in front of you.
+                    Tap anywhere on the screen to detect objects, or swipe up
+                    with two fingers for a new photo.
                   </p>
                 </div>
               )}
@@ -1221,7 +1291,9 @@ export function CameraFirstAssistant() {
                       >
                         {speechInput.interimTranscript
                           ? `“${speechInput.interimTranscript}”`
-                          : "Listening… Ask about the photo or say Capture Again."}
+                          : campusMode
+                          ? "Campus mode on · Where would you like to go?"
+                          : "Listening… Ask about the photo or say Campus mode on."}
                       </p>
                     )}
 
@@ -1351,7 +1423,26 @@ export function CameraFirstAssistant() {
               <button
                 ref={primaryButtonRef}
                 type="button"
-                onClick={() => void handlePrimaryAction()}
+                data-gesture-passthrough={
+                  uiState === "SPEAKING" ||
+                  uiState === "PAUSED" ||
+                  uiState === "IMAGE_CAPTURED"
+                    ? "true"
+                    : undefined
+                }
+                onClick={(e) => {
+                  // On touch devices during gesture states, full-screen touch handlers own tap/double-tap/triple-tap
+                  if (
+                    Date.now() - lastTouchHandledRef.current < 500 &&
+                    (uiState === "SPEAKING" ||
+                      uiState === "PAUSED" ||
+                      uiState === "IMAGE_CAPTURED")
+                  ) {
+                    return;
+                  }
+                  e.stopPropagation();
+                  void handlePrimaryAction();
+                }}
                 disabled={uiState === "ANALYZING"}
                 aria-busy={uiState === "ANALYZING"}
                 aria-label={primaryAriaLabelMap[uiState]}
